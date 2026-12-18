@@ -10,3 +10,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 borno-core = { path = "../borno-core" }
+borno-lexicon = { path = "../borno-lexicon" }

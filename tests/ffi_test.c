@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 _Static_assert(sizeof(BornoEvent) == 32, "event ABI layout on 64-bit Apple Silicon");
 _Static_assert(sizeof(BornoEdit) == 32, "edit ABI layout on 64-bit Apple Silicon");
@@ -33,6 +34,55 @@ static void expect_error(BornoSession *session, BornoEvent input, int32_t error)
     assert(borno_session_step(session, &input, &result, sizeof(result)) == error);
     assert(!result.text.data && !result.text.len && result.operation == BORNO_EDIT_NONE);
     borno_edit_release(&result, sizeof(result));
+}
+
+
+static void check_suggestions(BornoSession *session) {
+    BornoCandidateWorker *worker = NULL;
+    assert(borno_candidates_create(99, &worker) == BORNO_VERSION_MISMATCH && !worker);
+    assert(borno_candidates_create(BORNO_ABI_VERSION, &worker) == BORNO_OK && worker);
+    (void)borno_candidates_take(worker);
+    const struct timespec pause = {0, 2000000};
+    uint64_t revision = 0;
+    for (const char *raw = "bhalo"; *raw; raw++) {
+        char key[] = {*raw, 0};
+        BornoEvent input = event(BORNO_EVENT_TEXT, key);
+        BornoEdit edit;
+        assert(borno_session_step(session, &input, &edit, sizeof edit) == BORNO_OK);
+        revision = edit.revision;
+        borno_edit_release(&edit, sizeof edit);
+    }
+    const BornoCandidateToken stale = {55, 2, revision - 1};
+    assert(borno_candidates_submit(worker, session, stale) == BORNO_CANDIDATE_NO_QUERY);
+    const BornoCandidateToken active = {55, 2, revision};
+    int status = BORNO_CANDIDATE_BUSY;
+    for (unsigned tries = 0; status == BORNO_CANDIDATE_BUSY && tries < 100; tries++) {
+        status = borno_candidates_submit(worker, session, active);
+        if (status == BORNO_CANDIDATE_BUSY) nanosleep(&pause, NULL);
+    }
+    assert(status == BORNO_OK);
+    BornoCandidateResult *result = NULL;
+    for (unsigned tries = 0; !result && tries < 500; tries++) {
+        result = borno_candidates_take(worker);
+        if (!result) nanosleep(&pause, NULL);
+    }
+    assert(result);
+    const BornoCandidateToken actual = borno_candidates_token(result);
+    assert(actual.session == 55 && actual.activation == 2 && actual.composition == revision);
+    assert(borno_candidates_count(result) == 5);
+    BornoBytes row = borno_candidates_text(result, 0);
+    assert(row.len == strlen("ভাল") && memcmp(row.data, "ভাল", row.len) == 0);
+    row = borno_candidates_text(result, 1);
+    assert(row.len == strlen("ভালো") && memcmp(row.data, "ভালো", row.len) == 0);
+    assert(!borno_candidates_text(result, 5).data);
+    borno_candidates_release(result);
+    expect_edit(session, event(BORNO_EVENT_ENTER, NULL), BORNO_EDIT_INSERT, 1, "ভাল");
+    assert(borno_candidates_submit(worker, session, active) == BORNO_CANDIDATE_NO_QUERY);
+    assert(!borno_candidates_take(worker));
+    borno_candidates_invalidate(worker);
+    borno_candidates_destroy(worker);
+    borno_candidates_release(NULL);
+    puts("PASS C candidate ABI: exact revision, bounds, owned result, and literal-only reducer");
 }
 
 int main(void) {
@@ -89,6 +139,7 @@ int main(void) {
     expect_edit(rich, event(BORNO_EVENT_BACKSPACE, NULL), BORNO_EDIT_MARK, 1, "অ");
     expect_edit(rich, event(BORNO_EVENT_ESCAPE, NULL), BORNO_EDIT_CLEAR_MARK, 1, "");
     assert(!borno_session_has_input(rich));
+    check_suggestions(rich);
     borno_session_destroy(rich);
     borno_session_destroy(a);
     borno_session_destroy(b);

@@ -69,6 +69,7 @@ final class BornoInputController: IMKInputController {
         var text: String = ""
         var history = MarkHistory()
         var provisionalUpdates = 0
+        var revision: UInt64 = 0
     }
 
     private struct RetiredMark {
@@ -97,6 +98,8 @@ final class BornoInputController: IMKInputController {
     private var retiredMark: RetiredMark?
     private var epoch: UInt64 = 0
     private var inHostTransaction = false
+    private let candidates = BornoCandidateService.shared
+    private lazy var candidateSession = candidates.allocateSession()
 
     // A conservative fallback when macOS reports Secure Event Input. The
     // public signal is session-wide; no field contents are queried.
@@ -119,6 +122,7 @@ final class BornoInputController: IMKInputController {
         guard Thread.isMainThread, let host = host(from: sender),
               isOwner(host.object, epoch: epoch) else { return }
         let endingEpoch = epoch
+        candidates.dismiss(for: self)
         if !inHostTransaction {
             _ = transact(.finalize, client: host.client, object: host.object)
         }
@@ -133,12 +137,14 @@ final class BornoInputController: IMKInputController {
     override func commitComposition(_ sender: Any!) {
         guard Thread.isMainThread, let host = host(from: sender),
               isOwner(host.object, epoch: epoch) else { return }
+        candidates.dismiss(for: self)
         _ = transact(.finalize, client: host.client, object: host.object)
     }
 
     override func cancelComposition() {
         guard Thread.isMainThread, let host = host(from: clientObject),
               isOwner(host.object, epoch: epoch) else { return }
+        candidates.dismiss(for: self)
         _ = transact(.escape, client: host.client, object: host.object)
     }
 
@@ -159,7 +165,75 @@ final class BornoInputController: IMKInputController {
             invalidateComposition()
             return false
         }
-        return transact(normalize(event), client: host.client, object: host.object, securedAtEntry: true)
+        let expectedEpoch = epoch
+        let key = normalize(event)
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           let shown = candidates.current(for: self) {
+            switch event.keyCode {
+            case UInt16(kVK_DownArrow), UInt16(kVK_UpArrow):
+                let direction = event.keyCode == UInt16(kVK_DownArrow) ? 1 : -1
+                if candidateAnchor(for: shown) != nil, isOwner(host.object, epoch: shown.activation),
+                   candidates.move(for: self, delta: direction) { return true }
+            case UInt16(kVK_Escape):
+                if candidates.selected(for: self) != nil {
+                    // First Escape exits deliberate candidate browsing. The
+                    // word remains under composition. Another Escape cancels it.
+                    candidates.dismiss(for: self)
+                    return true
+                }
+            case UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter):
+                if case .enter = key, let choice = candidates.selected(for: self) {
+                    candidates.dismiss(for: self)
+                    return transact(key, client: host.client, object: host.object,
+                                    securedAtEntry: true, candidate: choice)
+                }
+            default: break
+            }
+        }
+        guard isOwner(host.object, epoch: expectedEpoch) else { return false }
+        candidates.dismiss(for: self)
+        return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+    }
+
+    /// Only usable on the main thread. The optional worker sees the Rust
+    /// snapshot, never the host object or a value captured from the document.
+    func candidateSource(for stamp: BornoCandidateStamp) -> BornoBridge? {
+        guard !inHostTransaction, !secureInput(), state == .active, clientObject != nil,
+              candidateSession == stamp.session, epoch == stamp.activation,
+              let draft, draft.revision == stamp.composition, !draft.text.isEmpty
+        else { return nil }
+        return bridge
+    }
+
+    func candidateAnchor(for stamp: BornoCandidateStamp) -> NSRect? {
+        guard candidateSource(for: stamp) != nil, let host = host(from: clientObject),
+              var prior = draft else { return nil }
+        inHostTransaction = true
+        defer { inHostTransaction = false }
+        let report = Self.report(host.client.markedRange())
+        guard isOwner(host.object, epoch: stamp.activation), case .range(let span) = report else { return nil }
+        let selection = host.client.selectedRange()
+        guard isOwner(host.object, epoch: stamp.activation), Self.valid(selection),
+              selection.length == 0,
+              Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
+        else { return nil }
+
+        var anchor = host.client.firstRect(forCharacterRange: NSRange(location: NSMaxRange(span), length: 0),
+                                           actualRange: nil)
+        guard isOwner(host.object, epoch: stamp.activation) else { return nil }
+        if !Self.usableCaret(anchor) {
+            // Some hosts supply their line geometry only through this native
+            // method. Request no document strings or surrounding content.
+            _ = host.client.attributes(forCharacterIndex: NSMaxRange(span) - 1, lineHeightRectangle: &anchor)
+        }
+        guard !secureInput(), isOwner(host.object, epoch: stamp.activation),
+              draft?.revision == stamp.composition, Self.usableCaret(anchor) else { return nil }
+        return anchor.standardized
+    }
+
+    private static func usableCaret(_ rect: NSRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
+            && rect.height > 0 && rect.height <= 256 && abs(rect.width) <= 4096
     }
 
     private func normalize(_ event: NSEvent) -> BornoKey {
@@ -184,7 +258,7 @@ final class BornoInputController: IMKInputController {
     }
 
     private func transact(_ key: BornoKey, client: any IMKTextInput, object: AnyObject,
-                          securedAtEntry: Bool = false) -> Bool {
+                          securedAtEntry: Bool = false, candidate: BornoCandidateChoice? = nil) -> Bool {
         guard !inHostTransaction, let bridge, isOwner(object, epoch: epoch) else { return false }
         guard securedAtEntry || !secureInput() else {
             invalidateComposition()
@@ -243,9 +317,15 @@ final class BornoInputController: IMKInputController {
             }
             next.anchor = anchor
             next.text = edit.text
+            next.revision = edit.revision
             draft = next
             client.setMarkedText(edit.text as NSString, selectionRange: NSRange(location: units, length: 0),
                                  replacementRange: Self.currentMarkOrCaret)
+            // Never query geometry or run a lookup inside this host callback.
+            if isOwner(object, epoch: expectedEpoch), draft?.revision == edit.revision {
+                candidates.schedule(for: self, snapshot: BornoCandidateStamp(
+                    session: candidateSession, activation: expectedEpoch, composition: edit.revision))
+            }
         case BORNO_EDIT_CLEAR_MARK:
             if draft?.text.isEmpty == false {
                 // With neither an observed mark nor a known collapsed caret,
@@ -264,9 +344,18 @@ final class BornoInputController: IMKInputController {
         case BORNO_EDIT_INSERT:
             guard !edit.text.isEmpty else { invalidateComposition(); return false }
             // Reset before invoking the client in case it asks for another commit.
-            rememberRetiredMark(before, committed: edit.text)
+            let finalText: String
+            if let candidate, candidate.stamp.session == candidateSession,
+               candidate.stamp.activation == expectedEpoch,
+               candidate.stamp.composition == before?.revision, case .enter = key,
+               case .range = reported, selection?.length == 0 {
+                finalText = candidate.text
+            } else {
+                finalText = edit.text
+            }
+            rememberRetiredMark(before, committed: finalText)
             draft = nil
-            client.insertText(edit.text as NSString, replacementRange: Self.currentMarkOrCaret)
+            client.insertText(finalText as NSString, replacementRange: Self.currentMarkOrCaret)
         default:
             invalidateComposition()
             return false
@@ -388,6 +477,7 @@ final class BornoInputController: IMKInputController {
     }
 
     private func invalidateComposition() {
+        candidates.dismiss(for: self)
         draft = nil
         retiredMark = nil
         if let bridge, bridge.step(.reset) == nil { self.bridge = nil }

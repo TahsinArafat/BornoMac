@@ -20,6 +20,7 @@ struct BornoHostEdit {
     let operation: UInt32
     let consumed: Bool
     let pending: Bool
+    let revision: UInt64
     let text: String
 }
 
@@ -39,6 +40,10 @@ final class BornoBridge {
     }
 
     deinit { borno_session_destroy(session) }
+
+    func submitCandidates(to worker: OpaquePointer, stamp: BornoCandidateStamp) -> Int32 {
+        borno_candidates_submit(worker, session, stamp.ffi)
+    }
 
     func step(_ key: BornoKey) -> BornoHostEdit? {
         let (kind, text) = key.request
@@ -66,7 +71,8 @@ final class BornoBridge {
                 rendered = decoded
             }
             return BornoHostEdit(operation: output.operation, consumed: output.consumed != 0,
-                                 pending: borno_session_has_input(session) != 0, text: rendered)
+                                 pending: borno_session_has_input(session) != 0,
+                                 revision: output.revision, text: rendered)
         }
     }
 }

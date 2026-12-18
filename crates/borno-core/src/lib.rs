@@ -97,6 +97,15 @@ impl Session {
         !self.raw.is_empty()
     }
 
+    /// Read only the active, displayed composition at the exact revision.
+    /// The optional dictionary decides which readings it can support.
+    pub fn suggestion_input(&self, expected: u64) -> Option<(&str, &str)> {
+        if self.revision != expected || self.display.is_empty() || self.script != Script::Bangla {
+            return None;
+        }
+        Some((std::str::from_utf8(&self.raw).ok()?, &self.display))
+    }
+
     pub fn script(&self) -> Script {
         self.script
     }

@@ -1,6 +1,8 @@
 //! Opaque-handle C boundary. The parser/reducer stays safe Rust.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod candidates;
+
 use borno_core::{Edit, Event, Operation, Profile, Session};
 use std::{mem::size_of, panic::catch_unwind, panic::AssertUnwindSafe, ptr, slice, str};
 

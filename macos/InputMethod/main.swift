@@ -22,6 +22,8 @@ do {
         if smoke && (identifier != smokeName || service != smokeName + "_Connection") {
             throw StartupError.invalidBundle
         }
+        // Optional: if seed startup fails, the phonetic keyboard still runs.
+        _ = BornoCandidateService.shared
         guard let server = IMKServer(name: service, bundleIdentifier: identifier) else {
             throw StartupError.server
         }

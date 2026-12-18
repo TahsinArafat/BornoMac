@@ -11,6 +11,7 @@ name = "borno-ffi"
 version = "0.1.0"
 dependencies = [
  "borno-core",
+ "borno-lexicon",
 ]
 
 [[package]]

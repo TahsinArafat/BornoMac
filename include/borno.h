@@ -90,6 +90,37 @@ int32_t borno_session_step(BornoSession *session, const BornoEvent *event,
                            BornoEdit *out_edit, size_t out_edit_size);
 void borno_edit_release(BornoEdit *edit, size_t edit_size);
 
+/* Optional offline candidate worker. Creation starts one background thread;
+ * compile-time seed loading happens there. Call on one serialized owner.
+ * Submit may return BUSY without waiting, NO_QUERY for an ineligible or stale
+ * draft, and never commits. A caller-scheduled query holds no host object.
+ * take transfers a result handle if one is ready; a row span is borrowed
+ * until release, and out-of-range returns an empty span. Every nonnull handle
+ * is released exactly once. No handle is shared with the worker thread. */
+#define BORNO_CANDIDATE_BUSY 5
+#define BORNO_CANDIDATE_NO_QUERY 6
+typedef struct BornoCandidateWorker BornoCandidateWorker;
+typedef struct BornoCandidateResult BornoCandidateResult;
+
+typedef struct {
+    uint64_t session;
+    uint64_t activation;
+    uint64_t composition;
+} BornoCandidateToken;
+
+int32_t borno_candidates_create(uint32_t abi_version,
+                               BornoCandidateWorker **out_worker);
+void borno_candidates_destroy(BornoCandidateWorker *worker);
+int32_t borno_candidates_submit(BornoCandidateWorker *worker,
+                               const BornoSession *session,
+                               BornoCandidateToken token);
+void borno_candidates_invalidate(BornoCandidateWorker *worker);
+BornoCandidateResult *borno_candidates_take(BornoCandidateWorker *worker);
+BornoCandidateToken borno_candidates_token(const BornoCandidateResult *results);
+uint32_t borno_candidates_count(const BornoCandidateResult *results);
+BornoBytes borno_candidates_text(const BornoCandidateResult *results, uint32_t row);
+void borno_candidates_release(BornoCandidateResult *results);
+
 #ifdef __cplusplus
 }
 #endif

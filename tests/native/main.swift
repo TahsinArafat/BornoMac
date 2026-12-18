@@ -17,6 +17,7 @@ private final class Client: NSObject, IMKTextInput {
     var decomposeMarks = false
     var decomposeCommits = false
     var forcedMarkRange: NSRange?
+    var candidateRect: NSRect = .zero
     var forcedSelectionRange: NSRange?
     var selectionLag = 0
     var retirementLag = 0
@@ -130,7 +131,7 @@ private final class Client: NSObject, IMKTextInput {
     func string(from range: NSRange, actualRange: NSRangePointer!) -> String! {
         fatalError("The IME must not fetch text from the client.")
     }
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { .zero }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { candidateRect }
 }
 
 private struct Rig {
@@ -555,6 +556,145 @@ do {
           "known clean focus can start fresh composition")
     check(rig.client.view.string == "🧪আমি Z" && new.view.string == "🧪বABCD",
           "independent focus has no previous draft or word")
+}
+
+private let down = UInt16(kVK_DownArrow)
+private let up = UInt16(kVK_UpArrow)
+private let syntheticCaret = NSRect(x: 400, y: 500, width: 0, height: 18)
+
+private func pendingOptions(_ rig: Rig, timeout: TimeInterval = 1.0) -> ([String], Int)? {
+    let until = Date().addingTimeInterval(timeout)
+    repeat {
+        if let shown = BornoCandidateService.shared.testSnapshot(for: rig.controller) { return shown }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.004))
+    } while Date() < until
+    return nil
+}
+
+do {
+    let rig = Rig("candidate acceptance", prefix: "🧪", suffix: "Z")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    check(rig.shown == "ভাল" && rig.client.view.string == "🧪ভালZ", "literal comes before waiting for the worker")
+    let shown = pendingOptions(rig)
+    check(shown?.0 == ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"] && shown?.1 == 0,
+          "native worker shows the literal first and exact spelling second")
+    check(rig.key("\u{F701}", code: down, mods: [.numericPad, .function]), "Down deliberately highlights an alternate")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.1 == 1, "first alternate selected")
+    check(rig.key("\u{F700}", code: up, mods: [.numericPad]), "Up can return to the literal")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.1 == 0, "Up clears alternate intent")
+    check(rig.key("\u{F701}", code: down), "alternate can be selected again")
+    check(rig.client.inserts == 0 && rig.shown == "ভাল", "navigation does not change the draft")
+    check(rig.key("\r", code: enter), "explicit Return commits alternate")
+    check(rig.client.view.string == "🧪ভালোZ" && rig.client.inserts == 1, "only owning mark is replaced once")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "commit hides candidates immediately")
+    check(!rig.key("\r", code: enter), "second Return belongs to the host")
+}
+
+do {
+    let rig = Rig("literal normal editing")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil, "alternates arrive before plain Return")
+    check(rig.key("\r", code: enter), "plain Return commits")
+    check(rig.client.view.string == "ভাল", "plain Return does not correct spelling")
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil && rig.key("\u{F701}", code: down), "select alternate before Space")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "Space still commits with a separator")
+    check(rig.client.view.string == "ভালভাল ", "highlighted alternate never changes a Space commit")
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil && rig.key("\u{F701}", code: down), "select alternate before Escape")
+    check(rig.key("\u{1B}", code: esc) && rig.shown == "ভাল", "first Escape dismisses selection without editing")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "dismissed panel remains hidden")
+    check(rig.key("\u{1B}", code: esc) && rig.shown.isEmpty, "second Escape cancels the draft")
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil && rig.key("\u{F701}", code: down), "select alternate before shortcut")
+    check(!rig.key("c", code: UInt16(kVK_ANSI_C), mods: [.command]), "Cmd+C is still delivered to the host")
+    check(rig.client.view.string == "ভালভাল ভাল", "shortcut finalizes only the literal")
+}
+
+do {
+    let a = Rig("old candidate owner")
+    a.client.candidateRect = syntheticCaret
+    a.type("bhalo")
+    check(pendingOptions(a) != nil && a.key("\u{F701}", code: down), "old field holds a selection")
+    a.controller.deactivateServer(a.client)
+    let b = Rig("new candidate owner", prefix: "Z")
+    b.client.candidateRect = syntheticCaret
+    b.type("bangla")
+    let current = pendingOptions(b)
+    check(current?.0.first == "বাংলা" && current?.0.dropFirst().first == "বাংলাদেশ",
+          "new client gets its own candidates, not the old word")
+    check(BornoCandidateService.shared.testSnapshot(for: a.controller) == nil, "old controller cannot read later result")
+    check(!a.key("\r", code: enter), "late event from old client cannot apply its alternate")
+    check(b.key("\r", code: enter), "new field commits its own word")
+    check(a.client.view.string == "ভাল" && b.client.view.string == "Zবাংলা", "no cross-client selection")
+}
+
+do {
+    let rig = Rig("removed mark and secure field", prefix: "Z")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil && rig.key("\u{F701}", code: down), "choose before host removes ownership")
+    rig.client.forcedMarkRange = NSRange(location: NSNotFound, length: 0)
+    check(!rig.key("\r", code: enter), "a missing verified mark refuses a selected replacement")
+    check(rig.client.inserts == 0 && BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil,
+          "no alternate inserted at an unverified caret")
+    let secure = Rig("secure change")
+    secure.client.candidateRect = syntheticCaret
+    secure.type("bhalo")
+    secure.controller.secureInput = { true }
+    check(pendingOptions(secure, timeout: 0.09) == nil, "secure change discards pending suggestions")
+    check(!secure.key("b", code: UInt16(kVK_ANSI_B)), "secure input bypasses the reducer")
+}
+
+do {
+    let rig = Rig("old draft stale after edit then commit")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    check(pendingOptions(rig)?.0.first == "ভাল", "known prior snapshot")
+    check(rig.key("\u{7F}", code: backspace), "new revision differs from the prior snapshot")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "old snapshot gone before reply")
+    check(rig.key(" "), "commit before the new query returns")
+    check(pendingOptions(rig, timeout: 0.10) == nil, "neither revision reopens the panel after commit")
+}
+
+do {
+    let bounds = NSRect(x: -800, y: 40, width: 780, height: 550)
+    let size = NSSize(width: 254, height: 155)
+    let upper = BornoCandidateWindow.placement(caret: NSRect(x: -48, y: 500, width: 2, height: 21),
+                                               size: size, within: bounds)
+    check(upper != nil && upper!.maxX == bounds.maxX - 8 && upper!.maxY < 500,
+          "panel fits below caret, clamped on a secondary display")
+    let lower = BornoCandidateWindow.placement(caret: NSRect(x: -250, y: 51, width: 2, height: 21),
+                                               size: size, within: bounds)
+    check(lower != nil && lower!.minY > 72, "low caret flips the panel above")
+    check(BornoCandidateWindow.placement(caret: syntheticCaret, size: size,
+          within: NSRect(x: 0, y: 0, width: 100, height: 100)) == nil, "hide rather than overlap a cramped screen")
+    if let preview = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"] {
+        let directory = URL(fileURLWithPath: preview, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (name, theme) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            guard let appearance = NSAppearance(named: theme) else { fatalError("missing system appearance") }
+            var rendered: Data?
+            appearance.performAsCurrentDrawingAppearance {
+                let window = BornoCandidateWindow()
+                window.appearance = appearance
+                let content = BornoCandidateWindow.content(
+                    words: ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], highlight: 1)
+                window.setContentSize(content.frame.size)
+                window.contentView = content
+                content.layoutSubtreeIfNeeded()
+                guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)
+                else { fatalError("candidate preview bitmap unavailable") }
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                rendered = bitmap.representation(using: .png, properties: [:])
+            }
+            guard let rendered else { fatalError("candidate preview PNG unavailable") }
+            try rendered.write(to: directory.appendingPathComponent("candidates-\(name).png"))
+        }
+        print("PASS offscreen AppKit panel previews: light and dark")
+    }
 }
 
 print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

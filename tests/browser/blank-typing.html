@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'">
+<title>Borno local typing fixture</title>
+<style>
+  body { font: 1rem system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  label, h2 { display: block; margin: 1.25rem 0 .4rem; font-size: 1rem; }
+  textarea, [contenteditable] { box-sizing: border-box; display: block; width: 100%; min-height: 4rem; font: inherit; border: 1px solid; padding: .6rem; }
+</style>
+</head>
+<body>
+<h1>Borno local typing fixture</h1>
+<p>Use synthetic text only. No scripts, network requests, or submission.</p>
+<p>Try two consecutive words, Backspace, Escape, Return, and a field switch midway through a word.</p>
+<label for="first">First text field</label><textarea id="first" autocomplete="off" spellcheck="false"></textarea>
+<label for="second">Second text field</label><textarea id="second" autocomplete="off" spellcheck="false"></textarea>
+<h2 id="editor-label">Editable region</h2>
+<div contenteditable="true" role="textbox" aria-labelledby="editor-label" aria-multiline="true" spellcheck="false"></div>
+</body>
+</html>

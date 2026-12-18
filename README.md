@@ -1,19 +1,23 @@
 # Borno
 
-**Native development build for Apple Silicon (0.2.1).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. No dictionary, external code, network, clipboard access, global key monitor, dependency download or background daemon is required.
+**Native development build for Apple Silicon (0.2.2).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. No dictionary, external code, network, clipboard access, global key monitor, dependency download or background daemon is required.
 
 Borno's macOS controller uses the same phonetic profile as the standalone Rust CLI.
 See [CORE.md](CORE.md) for more examples and known layout differences.
 
 ## Build and verify
 
-On an Apple Silicon Mac with Xcode Command Line Tools and stable Rust (1.85 or newer), from this folder:
+**Latest verified build:** `build/releases/0.2.2/Borno.app`.
+**Rollback build:** `build/releases/0.2.1/Borno.app` (Git tag `v0.2.1`).
+The installed source is not updated by building.
+
+On an Apple Silicon Mac with Xcode Command Line Tools and stable Rust (1.85 or newer):
 
 ```sh
-make verify
+make BUILD="$PWD/build/borno-0.2.2" verify
 ```
 
-The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The build reports the architecture, links against Apple frameworks, ad-hoc signs the development app and verifies the signature. It installs nothing. The app is built at **`build/Borno.app`**. The current minimum deployment target is 13.0, not a compatibility claim for that untested macOS version. Intermediate outputs stay in `build/`.
+The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The build reports the architecture, links against Apple frameworks, ad-hoc signs the development app and verifies the signature. It installs nothing. The command places the compiled app under the selected build directory. The current minimum deployment target is 13.0, not a compatibility claim for that untested macOS version. Intermediate outputs stay in `build/`.
 
 | Command | Purpose |
 | --- | --- |
@@ -44,7 +48,8 @@ apply beyond the current field.
 
 ## Install in a test account
 
-1. Copy **`build/Borno.app`** to `~/Library/Input Methods/`. Building,
+1. If testing an update, switch to another input source first. Copy the chosen
+   signed `Borno.app` build to `~/Library/Input Methods/`. Building,
    signing, or launching the bundle on its own does not enable it.
 2. In **System Settings → Keyboard → Text Input → Edit**, add **Borno**
    under Bengali and choose it from the input menu. If it is not listed after
@@ -52,7 +57,12 @@ apply beyond the current field.
    [Apple DTS confirms this discovery limitation for new input sources](https://developer.apple.com/forums/thread/775526).
 3. In a new blank TextEdit document type the synthetic examples above. Test
    two separate documents or fields, then select ABC and confirm typing
-   returns to Latin. Repeat in Safari or Chrome before relying on it daily.
+   returns to Latin. For Safari or Chrome, open the local
+   [blank typing fixture](tests/browser/blank-typing.html), and try the two
+   fields and the editable region. In VS Code, use a fresh untitled tab.
+   Type only synthetic text: `ami bangla likhi.`, two consecutive words,
+   Backspace, Escape, Return, and then change focus mid-word. Do not type
+   private content in a test. These app-level checks are not run by make.
 
 The keyboard has a fresh source/bundle ID, `org.borno.inputmethod.Borno`.
 It will appear separately from the earlier prototype if both are installed.
@@ -60,15 +70,15 @@ Nothing automatically migrates or removes the earlier source. To remove
 this test build, select another input source, remove **Borno** from the
 list, and remove only the **Borno.app** copy you installed.
 
-The automated suite reproduces the older one-character fallback and the
-0.2.0 burst failure when a host reported the right mark two edits behind.
-The controller now checks a bounded history of exact widths at the same
-client and anchor, accounts for canonically decomposed Bengali and delayed
-carets, and still refuses unrelated text ranges. The test uses synthetic
-IMK clients backed by actual AppKit text views; it is not a measurement of
-your physical keystrokes or a freshly installed system source. The app server smoke test does not register, select, or send
-cross-process keystrokes to a system input source. Cross-process TextEdit
-and browser checks require the manual steps above. The local bundle is
+The automated suite reproduces the older one-character fallback, the
+0.2.0 delayed-mark failure, and the 0.2.1 next-word failure when a host kept
+reporting a mark after Space or Escape. The controller checks bounded
+histories of exact UTF-16 widths at the same client and anchor. It allows a
+just-retired mark report only with a matching next caret, and refuses
+unrelated ranges or selections. The fixture uses actual AppKit text views
+and synthetic IMK clients, not your keystrokes. The isolated server smoke
+does not register a system input source. Cross-process TextEdit, browser,
+and VS Code checks for this build are still outstanding. The local bundle is
 ad-hoc signed and is not a notarized release.
 
 See [the architecture](ARCHITECTURE.md) for later milestones, privacy, benchmarks, and reference provenance. This milestone uses independently written code and shared spelling examples as behavior checks. None of the reference projects' code, rules tables, binaries, images or dictionaries is bundled.

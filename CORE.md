@@ -67,14 +67,21 @@ Compared locally with the unchanged Kiebord snapshot `68819cf` and BornoTSF
 executables invoked the original reference parsers read-only. None of their
 code, mapping tables, test suites, dictionaries, or binaries is bundled.
 
-All 190 independently authored cases are checked as exact UTF-8 strings in
+All 269 independently authored cases are checked as exact UTF-8 strings in
 both batch and incremental modes. On the original 149 cases, Kiebord
 matched **140/149** and BornoTSF matched **138/149**. Those cases remain in
 the suite.
 
 BornoTSF is the first desktop behavior comparator, not a runtime dependency.
 In the separate [targeted stress probes](crates/borno-core/tests/fixtures/desktop-probes.txt),
-exact output agreement with BornoTSF rose from **89/126** to **119/126**.
+exact output agreement with BornoTSF rose from **89/126** (0.2.0)
+to **119/126** (0.2.1) and **125/126** (0.2.2). The one retained difference
+in that set is `book`: the documented `oo` gives বুক here; both reference
+snapshots output বওক. On the separate
+[69 ambiguity and Bengali probes](crates/borno-core/tests/fixtures/desktop-boundary-probes.txt),
+BornoTSF agreement rose from **52/69** to **68/69**. The exception,
+`ThaNDA`, keeps the Android-style chandrabindu (ঠাণ্ডঁ, not ঠাণ্ডা);
+`ThaNDa` gives ঠাণ্ডা.
 The corpus targets likely differences rather than estimating real-world
 accuracy. Examples fixed include `udghaTon` → উদ্ঘাটন, `polTon` → পল্টন,
 `oZar` → অ্যার, and unwanted chaining after a completed conjunct.
@@ -88,7 +95,7 @@ this isolates lost macOS events from spellings the Rust core chooses.
 | Hasanta already written before র | Keep just one U+09CD; keep the requested joiner with `,.` or `,..`. Both snapshots emitted an extra hasanta in these combinations. |
 | Vowel after decomposed nukta | `D./a` emits U+09A1 U+09BC U+09BE rather than appending independent আ. |
 | Capital A inside a word, and consecutive vowel pattern `aia` | Follow tested Android behavior for `paA` (পাঁ) and `vaia` (ভাইয়া); the pinned Windows outputs differ. |
-| Ambiguous aspiration and raw aliases | Preserve the documented `Dh` and `Th` letters in forms such as `golDh` and `TTho`, where both snapshots instead join the preceding raw consonant and leave হ. `S` and `sh` share the Bengali শ joining behavior. |
+| Ambiguous aspiration and raw aliases | Follow BornoTSF's exact precedence at the checked boundaries: `St` does not join like `sht`; `lDh`, `nDh`, `lTh`, `sTh`, `TTh`, and `DDh` take the earlier conjunct and then হ. Standalone `Dh` and `Th`, the longer explicit `nTh`/`NTh`, and `NDh` still give the expected aspirates. |
 | Unreviewed consonant combinations and spellings | Explicit supported orthographic families only; no general “join all consonants,” correction, or automatic English detection. |
 | Later milestones | Wider two-device compatibility corpus, alternate Avro/fixed layouts, ranking, dictionaries, cross-process macOS testing and release qualification. |
 
@@ -107,4 +114,8 @@ fixed synthetic corpus. In six alternating runs per version on the same
 Mac and unchanged corpus, median streamed time was about **58 ns/key** for
 0.2.0 and **52 ns/key** for 0.2.1. These are benchmark averages for the
 Rust reducer, not the actual system keyboard latency. They exclude
-AppKit/IPC, rendering, memory, and dictionary performance.
+AppKit/IPC, rendering, memory, and dictionary performance. In eight
+alternating comparisons with 0.2.1, the 0.2.2 parity changes measured
+**50.2 → 52.35 ns/key** streamed and **99.85 → 100.25 ns/word** bulk.
+This is a small difference on the synthetic workload, not a measured
+interactive speedup.

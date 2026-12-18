@@ -1,0 +1,4 @@
+module BornoFFI {
+    header "borno.h"
+    export *
+}

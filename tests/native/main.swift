@@ -1,0 +1,466 @@
+import AppKit
+import BornoFFI
+import Carbon
+import InputMethodKit
+
+// A headless, synthetic IMKTextInput peer. Its edits are performed by a real
+// AppKit NSTextView; no app/window, global event, or user's data is used.
+private final class Client: NSObject, IMKTextInput {
+    let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+    var id: String
+    var availableRanges = true
+    var deferMarkReport = false
+    var returnOldCaretInMark = false
+    var unknownMarkButKnownCaret = false
+    private var markBeforeHostReturn: NSRange?
+    var reportLag = 0
+    var decomposeMarks = false
+    var forcedMarkRange: NSRange?
+    var forcedSelectionRange: NSRange?
+    var selectionLag = 0
+    private var markFrames: [NSRange] = []
+    private var selectionFrames: [NSRange] = []
+    var unicode = true
+    var refuseMark = false
+    var didInsert: (() -> Void)?
+    var didQueryMark: (() -> Void)?
+    var onSetMark: (() -> Void)?
+    var inserts = 0
+    var updates = 0
+
+    init(_ id: String, prefix: String = "", suffix: String = "") {
+        self.id = id
+        super.init()
+        view.string = prefix + suffix
+        view.setSelectedRange(NSRange(location: prefix.utf16.count, length: 0))
+    }
+
+    func setMarkedText(_ string: Any!, selectionRange: NSRange, replacementRange: NSRange) {
+        updates += 1
+        onSetMark?()
+        if deferMarkReport { markBeforeHostReturn = view.markedRange() }
+        if !refuseMark, let string {
+            if decomposeMarks, let original = string as? String {
+                let decomposed = original.decomposedStringWithCanonicalMapping
+                let caret = NSRange(location: decomposed.utf16.count, length: 0)
+                view.setMarkedText(decomposed as NSString, selectedRange: caret, replacementRange: replacementRange)
+            } else {
+                view.setMarkedText(string, selectedRange: selectionRange, replacementRange: replacementRange)
+            }
+            if view.hasMarkedText() {
+                markFrames.append(view.markedRange())
+                selectionFrames.append(view.selectedRange())
+                if markFrames.count > 20 {
+                    markFrames.removeFirst()
+                    selectionFrames.removeFirst()
+                }
+            } else {
+                markFrames.removeAll(keepingCapacity: true)
+                selectionFrames.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+    func insertText(_ string: Any!, replacementRange: NSRange) {
+        inserts += 1
+        didInsert?()
+        if let string { view.insertText(string, replacementRange: replacementRange) }
+        markFrames.removeAll(keepingCapacity: true)
+        selectionFrames.removeAll(keepingCapacity: true)
+    }
+    func selectedRange() -> NSRange {
+        guard availableRanges else { return NSRange(location: NSNotFound, length: NSNotFound) }
+        if let forcedSelectionRange { return forcedSelectionRange }
+        if returnOldCaretInMark && view.hasMarkedText() {
+            return NSRange(location: view.markedRange().location, length: 0)
+        }
+        if selectionLag > 0 && selectionFrames.count > selectionLag && view.hasMarkedText() {
+            return selectionFrames[selectionFrames.count - 1 - selectionLag]
+        }
+        return view.selectedRange()
+    }
+    func markedRange() -> NSRange {
+        didQueryMark?()
+        guard availableRanges, !unknownMarkButKnownCaret else {
+            return NSRange(location: NSNotFound, length: NSNotFound)
+        }
+        if let forcedMarkRange { return forcedMarkRange }
+        if let markBeforeHostReturn { return markBeforeHostReturn }
+        if reportLag > 0 && markFrames.count > reportLag && view.hasMarkedText() {
+            return markFrames[markFrames.count - 1 - reportLag]
+        }
+        return view.markedRange()
+    }
+    func finishEvent() { markBeforeHostReturn = nil }
+    func attributedSubstring(from range: NSRange) -> NSAttributedString! {
+        fatalError("The IME must not read the host's document text.")
+    }
+    func length() -> Int { fatalError("The IME must not request the host document length.") }
+    func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode,
+                        inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { NSNotFound }
+    func attributes(forCharacterIndex index: Int,
+                    lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! { [:] }
+    func validAttributesForMarkedText() -> [Any]! { [] }
+    func overrideKeyboard(withKeyboardNamed keyboardUniqueName: String!) {}
+    func selectMode(_ modeIdentifier: String!) {}
+    func supportsUnicode() -> Bool { unicode }
+    func bundleIdentifier() -> String! { "test.same-app" }
+    func windowLevel() -> CGWindowLevel { 0 }
+    func supportsProperty(_ property: TSMDocumentPropertyTag) -> Bool { false }
+    func uniqueClientIdentifierString() -> String! { id }
+    func string(from range: NSRange, actualRange: NSRangePointer!) -> String! {
+        fatalError("The IME must not fetch text from the client.")
+    }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { .zero }
+}
+
+private struct Rig {
+    let controller: BornoInputController
+    let client: Client
+
+    init(_ label: String, prefix: String = "", suffix: String = "") {
+        client = Client(label, prefix: prefix, suffix: suffix)
+        controller = BornoInputController(server: nil, delegate: nil, client: nil)
+        controller.activateServer(client)
+    }
+
+    @discardableResult
+    func key(_ chars: String, code: UInt16 = 0, mods: NSEvent.ModifierFlags = [],
+             repeated: Bool = false, sentBy other: Client? = nil) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods,
+                                    timestamp: 0, windowNumber: 0, context: nil, characters: chars,
+                                    charactersIgnoringModifiers: chars, isARepeat: repeated, keyCode: code)!
+        let peer = other ?? client
+        defer { peer.finishEvent() }
+        return controller.handle(event, client: peer)
+    }
+
+    func type(_ raw: String) {
+        for scalar in raw.unicodeScalars {
+            let mods: NSEvent.ModifierFlags = CharacterSet.uppercaseLetters.contains(scalar) ? [.shift] : []
+            check(key(String(scalar), mods: mods), "known key consumed")
+        }
+    }
+
+    var shown: String { controller.composedString(client) as? String ?? "" }
+}
+
+private var checks = 0
+private func check(_ condition: @autoclosure () -> Bool, _ message: String,
+                   line: UInt = #line) {
+    checks += 1
+    guard condition() else {
+        FileHandle.standardError.write(Data("FAIL [line \(line)] \(message)\n".utf8))
+        exit(1)
+    }
+}
+
+private let backspace = UInt16(kVK_Delete)
+private let esc = UInt16(kVK_Escape)
+private let enter = UInt16(kVK_Return)
+
+_ = NSApplication.shared
+NSApplication.shared.setActivationPolicy(.prohibited)
+
+do {
+    let rig = Rig("deferred native marking", prefix: "🧪", suffix: "Z")
+    rig.client.deferMarkReport = true
+    check(rig.key("a", code: UInt16(kVK_ANSI_A)), "first Bangla keystroke accepted")
+    check(rig.client.view.string == "🧪আZ", "host applies the first Bangla character")
+    check(rig.key("m", code: UInt16(kVK_ANSI_M)), "second keystroke stays Bangla after a deferred mark report")
+    check(rig.key("i", code: UInt16(kVK_ANSI_I)), "third keystroke stays Bangla")
+    check(rig.client.view.string == "🧪আমিZ", "whole word replaces preedit after an emoji")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "commit the first word once")
+    rig.client.returnOldCaretInMark = true
+    rig.type("bangla")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "commit a second word with a caret at the start of the mark")
+    check(rig.client.view.string == "🧪আমি বাংলা Z" && rig.client.inserts == 2, "no loss of caret, suffix or spaces")
+}
+
+do {
+    let rig = Rig("burst with lagging geometry", prefix: "🧪", suffix: "Z")
+    rig.type("ama")
+    rig.client.reportLag = 2
+    check(rig.key("r", code: UInt16(kVK_ANSI_R)), "two-event-old mark must not pass a valid Bengali key as Latin")
+    check(rig.client.view.string == "🧪আমারZ", "the old mark is replaced, including the latest key")
+    rig.client.reportLag = 0
+    check(rig.key(" ", code: UInt16(kVK_Space)), "a word with lagging geometry still commits")
+    check(rig.client.view.string == "🧪আমার Z", "host receives the entire word once")
+}
+
+do {
+    let rig = Rig("ordinary", prefix: "🧪", suffix: "Z")
+    check(rig.client.view.string == "🧪Z", "initial document")
+    rig.type("khi")
+    check(rig.shown == "খি", "composed string is the visible phonetic result")
+    check(rig.client.view.string == "🧪খিZ", "native mark leaves surrounding text intact")
+    check(rig.client.markedRange() == NSRange(location: 2, length: 2), "native mark uses UTF-16 after emoji")
+    check(rig.key("\u{7F}", code: backspace), "editing key consumed")
+    check(rig.shown == "খ", "undo last raw vowel")
+    check(rig.key("\u{7F}", code: backspace), "digraph edit consumed")
+    check(rig.shown == "ক", "undo only the last raw letter of the digraph")
+    check(rig.key("\u{1B}", code: esc), "Escape consumes active mark")
+    check(rig.client.view.string == "🧪Z" && !rig.client.view.hasMarkedText(), "Escape removes only our mark")
+    check(rig.client.inserts == 0 && rig.shown.isEmpty, "Escape never commits")
+    check(!rig.key("\u{1B}", code: esc), "idle Escape reaches host")
+
+    rig.type("ami")
+    check(rig.key("\u{7F}", code: backspace, repeated: true), "Backspace repeat consumes while composing")
+    check(rig.shown == "আম", "repeat edits raw inputs")
+    check(rig.key("i"), "restored vowel consumes")
+    check(rig.key(" "), "space commits word and delimiter as one native insert")
+    check(rig.client.view.string == "🧪আমি Z" && rig.client.inserts == 1, "exactly one space and commit")
+    check(!rig.key(" "), "idle space is the host's")
+    rig.type("bangla")
+    check(rig.key("\r", code: enter), "first Return commits without newline")
+    check(rig.client.view.string == "🧪আমি বাংলাZ" && rig.client.inserts == 2, "only the marked text was replaced")
+    check(!rig.key("\r", code: enter), "second Return passes through")
+    rig.type("ma")
+    check(!rig.key("\t", code: UInt16(kVK_Tab)), "navigation event passes through")
+    check(rig.client.view.string == "🧪আমি বাংলামাZ", "navigation finalizes without swallowing host action")
+}
+
+do {
+    let a = Rig("field-A")
+    let b = Rig("field-B")
+    a.type("ma")
+    b.type("bhalO")
+    check(a.shown == "মা" && b.shown == "ভালো", "two fields in same app have independent native marks")
+    check(!a.key("t", sentBy: b.client), "wrong sender cannot use A controller")
+    a.controller.commitComposition(b.client)
+    check(a.client.inserts == 0 && b.client.inserts == 0, "wrong lifecycle sender cannot commit either mark")
+    a.controller.deactivateServer(a.client)
+    check(a.client.view.string == "মা" && a.client.inserts == 1, "A deactivation commits owned mark")
+    check(b.client.view.string == "ভালো" && b.client.view.hasMarkedText(), "B still editing independently")
+    check(!a.key("k") && a.client.inserts == 1, "stale A key passes after deactivation")
+    a.controller.deactivateServer(a.client)
+    check(a.client.inserts == 1, "second deactivation does not duplicate A")
+    check(b.key("!"), "B punctuation consumes only B's mark")
+    check(b.client.view.string == "ভালো!" && b.client.inserts == 1, "B owns its punctuation")
+    a.controller.activateServer(a.client)
+    a.type("na")
+    check(a.shown == "না", "reactivation starts with an empty buffer")
+}
+
+do {
+    let rig = Rig("switch")
+    let other = Client("second same controller", prefix: "🧪")
+    rig.type("ma")
+    rig.controller.activateServer(other)
+    rig.controller.commitComposition(rig.client)
+    check(!rig.key("k"), "same-controller handoff rejects late event from old proxy")
+    check(rig.key("a", sentBy: other), "new client starts independently")
+    check(other.view.string == "🧪আ" && rig.client.inserts == 0 && other.inserts == 0,
+          "no stale write to either field")
+    rig.controller.inputControllerWillClose()
+    check(!rig.key("m", sentBy: other), "closed controller never accepts another key")
+}
+
+do {
+    let rig = Rig("reentrant")
+    rig.client.onSetMark = {
+        rig.controller.commitComposition(rig.client)
+    }
+    rig.type("ma")
+    rig.client.onSetMark = nil
+    check(rig.client.inserts == 0, "set-mark reentry cannot unexpectedly commit")
+    rig.client.didInsert = { rig.controller.commitComposition(rig.client) }
+    rig.controller.commitComposition(rig.client)
+    rig.client.didInsert = nil
+    check(rig.client.inserts == 1 && rig.client.view.string == "মা" && rig.shown.isEmpty,
+          "host commit is reentrancy safe")
+    rig.controller.commitComposition(rig.client)
+    check(rig.client.inserts == 1, "duplicate host commit is ignored")
+
+    let next = Client("switch during query", prefix: "B")
+    rig.type("ami")
+    rig.client.didQueryMark = { rig.controller.activateServer(next) }
+    check(!rig.key("!"), "focus change during range query invalidates the old edit")
+    rig.client.didQueryMark = nil
+    check(rig.client.inserts == 1 && next.view.string == "B", "no write after reentrant switch")
+    check(rig.key("m", sentBy: next) && next.view.string == "Bম", "new activation can type")
+}
+
+do {
+    let rig = Rig("passthrough")
+    check(!rig.key("@") && !rig.key("🙂"), "unmapped ASCII and Unicode pass unchanged")
+    check(!rig.key("m", mods: [.option]) && !rig.key("m", mods: [.control]), "host shortcuts pass idle")
+    check(rig.client.inserts == 0 && rig.client.updates == 0, "no edits for idle pass-through")
+    rig.type("ma")
+    check(!rig.key("c", mods: [.command]), "Cmd+C is not swallowed")
+    check(rig.client.view.string == "মা" && rig.client.inserts == 1, "shortcut only finalizes the old mark")
+    rig.type("ami")
+    check(!rig.key("🙂") && rig.client.view.string == "মাআমি", "Unicode event is never used as inserted Latin text")
+    rig.type("ma")
+    check(!rig.key("@") && rig.client.view.string == "মাআমিমা", "unmapped ASCII passes after the old mark")
+    // An OS-delivered pass-through key is inserted by the host, never the IME.
+    rig.client.view.insertText("@" as NSString, replacementRange: NSRange(location: NSNotFound, length: 0))
+    check(rig.client.view.string == "মাআমিমা@", "literal host insertion appears once")
+}
+
+do {
+    let rig = Rig("host-changes", prefix: "🧪", suffix: "Z")
+    rig.client.view.setSelectedRange(NSRange(location: 0, length: 2))
+    check(!rig.key("a") && rig.client.updates == 0, "selected text is left to the host")
+    check(!rig.key("\u{1B}", code: esc) && rig.client.view.string == "🧪Z",
+          "cancel without an owned mark never deletes a selected emoji")
+    rig.client.view.setSelectedRange(NSRange(location: 2, length: 0))
+    rig.client.unicode = false
+    check(!rig.key("m") && rig.client.updates == 0, "non-Unicode host is not modified")
+    rig.client.unicode = true
+    rig.type("ma")
+    rig.client.view.unmarkText()
+    let updates = rig.client.updates
+    check(!rig.key("\u{1B}", code: esc), "lost mark not cleared at a new selection")
+    check(rig.client.inserts == 0 && rig.client.updates == updates, "lost mark does not trigger a host mutation")
+    check(rig.client.view.string == "🧪মাZ", "surrounding text and finalized mark stay intact")
+    rig.client.refuseMark = true
+    check(rig.key("a") && rig.client.view.string == "🧪মাZ", "host refusing a mark did not receive a duplicate key")
+    check(!rig.key("\r", code: enter) && rig.client.inserts == 0 && rig.shown.isEmpty, "unverified absent mark never commits")
+}
+
+do {
+    let rig = Rig("secure")
+    rig.type("ma")
+    rig.controller.secureInput = { true }
+    let updates = rig.client.updates
+    check(!rig.key("a") && rig.shown.isEmpty, "secure signal bypasses IME and clears draft")
+    rig.controller.commitComposition(rig.client)
+    check(rig.client.inserts == 0 && rig.client.updates == updates, "no host edits while secure")
+    rig.client.view.unmarkText()  // Simulated OS clearing old mark on field change.
+    rig.controller.secureInput = { false }
+    rig.type("na")
+    check(rig.shown == "না", "draft from before secure field never returns")
+}
+
+do {
+    let rig = Rig("unavailable mark query", prefix: "🧪")
+    rig.client.unknownMarkButKnownCaret = true
+    rig.type("shikkha")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "host without a mark range uses its current inline session")
+    check(rig.client.view.string == "🧪শিক্ষা ", "missing range does not revert letters to English")
+    rig.client.availableRanges = false
+    rig.type("ami")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "host with no geometry still commits to the same client")
+    check(rig.client.view.string == "🧪শিক্ষা আমি ", "no raw Latin or duplicated Bengali")
+    rig.type("ma")
+    let before = rig.client.updates
+    check(!rig.key("\u{1B}", code: esc), "no destructive empty replacement without a verified mark or caret")
+    check(rig.client.updates == before, "Escape didn't replace an unknown selection")
+}
+
+do {
+    let rig = Rig("expanded profile")
+    rig.type("borrNo 12.34")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "extended numbers are committed")
+    rig.type("Borno\\\\ ebong bangla.")
+    check(rig.key("\r", code: enter), "extended punctuation is committed")
+    check(rig.client.view.string == "বর্ণ ১২.৩৪ Borno এবং বাংলা।", "native profile uses reph, digits, literal escape and danda")
+
+    rig.type("o`")
+    check(rig.shown.isEmpty, "operator leaves no visible mark")
+    check(rig.key("\u{7F}", code: backspace), "Backspace still sees hidden raw input")
+    check(rig.shown == "অ" && rig.client.view.string.hasSuffix("অ"), "edit restores the hidden vowel's mark")
+    check(rig.key("\u{1B}", code: esc), "Escape clears the restored mark")
+    check(rig.client.view.string == "বর্ণ ১২.৩৪ Borno এবং বাংলা।", "empty preedit journey never touched committed text")
+}
+
+do {
+    let rig = Rig("lost mark recovery")
+    rig.type("ma")
+    rig.client.view.unmarkText()
+    check(rig.key("a", code: UInt16(kVK_ANSI_A)), "a valid letter can begin a fresh draft after host removes the previous mark")
+    check(rig.shown == "আ" && rig.client.view.string == "মাআ", "no old phonetics carried into the new draft")
+}
+
+do {
+    let decomposing = Set((0x0980...0x09FF).compactMap { value -> Int? in
+        guard let scalar = Unicode.Scalar(value) else { return nil }
+        let text = String(scalar)
+        return text.utf16.count < text.decomposedStringWithCanonicalMapping.utf16.count ? value : nil
+    })
+    check(decomposing == [0x09CB, 0x09CC, 0x09DC, 0x09DD, 0x09DF],
+          "Bengali width model matches Apple Foundation canonical decomposition")
+    let rig = Rig("decomposed marked text", prefix: "🧪", suffix: "Z")
+    rig.client.decomposeMarks = true
+    rig.type("baRi")
+    check(rig.shown == "বাড়ি" && rig.client.view.string == "🧪বাড়িZ",
+          "canonical-equivalent decomposed marks keep their raw history")
+    check(rig.key(" "), "commit decomposed reading once")
+    rig.type("bhalO")
+    check(rig.key(" "), "commit a Bengali vowel with a decomposed sign")
+    rig.type("sOUrab")
+    check(rig.key("\r", code: enter), "commit decomposed ঔ sign")
+    check(rig.client.view.string == "🧪বাড়ি ভালো সৌরাবZ" && rig.client.inserts == 3,
+          "normalizing host does not cause mixed letters or duplicate commits")
+}
+
+do {
+    let rig = Rig("moved caret guards unrelated document text", prefix: "🧪", suffix: "Z")
+    rig.type("ama")
+    rig.client.forcedSelectionRange = NSRange(location: 0, length: 2)
+    check(!rig.key("r", code: UInt16(kVK_ANSI_R)), "caret pointing at unrelated emoji prevents a mark edit")
+    check(rig.client.view.string == "🧪আমাZ" && rig.client.inserts == 0,
+          "out-of-mark caret never deletes or replaces unrelated text")
+    rig.client.forcedSelectionRange = nil
+    rig.client.view.unmarkText()
+    check(rig.key("k"), "after the host confirms the old mark is gone, restart Bangla safely")
+    check(rig.shown == "ক" && rig.client.view.string == "🧪আমাকZ", "a fresh word gets just the new key")
+
+    let wrong = Rig("foreign range cannot be hijacked", prefix: "🧪", suffix: "Z")
+    wrong.type("ama")
+    wrong.client.forcedMarkRange = NSRange(location: 0, length: 3)
+    check(!wrong.key("a"), "same width at a different anchor is not our mark")
+    check(wrong.client.view.string == "🧪আমাZ" && wrong.client.inserts == 0, "foreign mark is untouched")
+}
+
+do {
+    let first = Rig("burst field A", prefix: "🧪", suffix: "Z")
+    let second = Rig("burst field B", prefix: "🧷", suffix: "Y")
+    let words = [
+        ("amader", "আমাদের"), ("bangla", "বাংলা"), ("korrmo", "কর্ম"), ("shikkha", "শিক্ষা"),
+        ("dhonyobad", "ধন্যবাদ"), ("bhalO", "ভালো"), ("baRi", "বাড়ি"), ("prothom", "প্রথম"),
+    ]
+    let clients = [first, second]
+    var tails = ["", ""]
+    var seed = 0xB073_2026 as UInt32
+    func next() -> Int {
+        seed = 1_664_525 &* seed &+ 1_013_904_223
+        return Int(seed >> 16)
+    }
+    for pass in 0..<160 {
+        let index = pass & 1
+        let active = clients[index]
+        let peer = clients[1 - index]
+        active.controller.activateServer(active.client)
+        active.client.decomposeMarks = pass % 3 == 0
+        let (word, expected) = words[next() % words.count]
+        for (i, ch) in word.enumerated() {
+            active.client.reportLag = next() % 6
+            active.client.selectionLag = next() % 6
+            let mods: NSEvent.ModifierFlags = ch.isUppercase ? [.shift] : []
+            check(active.key(String(ch), mods: mods), "burst letter caught across inconsistent native geometry")
+            if i % 3 == 2 {
+                check(active.key("m", repeated: true), "repeated synthetic key stays in this draft")
+                active.client.selectionLag = 3
+                check(active.key("\u{7F}", code: backspace), "backspace restores the earlier grapheme span")
+            }
+        }
+        check(active.shown == expected, "generated edit history leaves exactly the authored word")
+        if pass % 4 == 0 {
+            check(!active.key("c", mods: [.command]), "command shortcut retains native pass-through")
+            tails[index] += expected
+        } else {
+            check(active.key(" "), "word commits once even when the host reports a stale span")
+            tails[index] += expected + " "
+        }
+        check(!active.key("r", sentBy: peer.client), "late key from other field cannot reach active draft")
+        active.controller.deactivateServer(active.client)
+        let prefix = index == 0 ? "🧪" : "🧷"
+        let suffix = index == 0 ? "Z" : "Y"
+        check(active.client.view.string == prefix + tails[index] + suffix, "no stray Latin or duplicated word")
+    }
+    check(first.client.view.string == "🧪" + tails[0] + "Z", "field A survives repeated focus changes")
+    check(second.client.view.string == "🧷" + tails[1] + "Y", "field B survives repeated focus changes")
+}
+
+print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

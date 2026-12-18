@@ -1,0 +1,347 @@
+import AppKit
+import BornoFFI
+import Carbon
+import InputMethodKit
+
+/// IMK supplies a controller per input session. Keep unfinished Rust text and
+/// native mark ownership together; never write to another input client.
+@objc(BornoInputController)
+final class BornoInputController: IMKInputController {
+    private struct MarkHistory {
+        // Exact spans sent to this client at this anchor. A value packs the
+        // original and canonically decomposed UTF-16 widths. Fixed storage
+        // keeps this guard off the heap and limits how old its evidence is.
+        private var recent = SIMD16<UInt32>(repeating: 0)
+        private var head = 0
+        private var latest: UInt32 = 0
+        private(set) var observed = 0
+
+        var maxCurrentWidth: Int { max(Int(latest & 0xFFFF), Int(latest >> 16)) }
+
+        mutating func record(_ text: String) -> Int {
+            // Only Bengali output, ASCII literals and explicit joiners are
+            // kept in a draft. The five Bengali scalars below are the only
+            // Bengali canonical decompositions that expand UTF-16 length.
+            var width = 0
+            var extra = 0
+            for scalar in text.unicodeScalars {
+                width += scalar.value > 0xFFFF ? 2 : 1
+                switch scalar.value {
+                case 0x09CB, 0x09CC, 0x09DC, 0x09DD, 0x09DF: extra += 1
+                default: break
+                }
+            }
+            if let exact = UInt16(exactly: width), let decomposed = UInt16(exactly: width + extra), width > 0 {
+                let packed = UInt32(exact) | (UInt32(decomposed) << 16)
+                if latest != packed {
+                    latest = packed
+                    recent[head] = packed
+                    head = (head + 1) & 15
+                }
+            }
+            return width
+        }
+
+        mutating func acknowledge(_ width: Int) { observed = width }
+
+        func knows(_ width: Int) -> Bool {
+            guard let length = UInt16(exactly: width), length != 0 else { return false }
+            if observed == width || Self.matches(length, in: latest) { return true }
+            for index in 0..<16 {
+                if Self.matches(length, in: recent[index]) { return true }
+            }
+            return false
+        }
+
+        private static func matches(_ width: UInt16, in packed: UInt32) -> Bool {
+            UInt32(width) == packed & 0xFFFF || UInt32(width) == packed >> 16
+        }
+    }
+
+    private struct Draft {
+        var anchor: Int?
+        var text: String = ""
+        var history = MarkHistory()
+        var provisionalUpdates = 0
+    }
+
+    private enum State { case awaitingClient, active, suspended, closed }
+    private enum MarkReport { case none, unavailable, range(NSRange) }
+
+    private static let currentMarkOrCaret = NSRange(location: NSNotFound, length: NSNotFound)
+    private var state = State.awaitingClient
+    // Keep the same proxy alive while active, then release it on deactivate.
+    private var clientObject: AnyObject?
+    private var bridge = BornoBridge()
+    private var draft: Draft?
+    private var epoch: UInt64 = 0
+    private var inHostTransaction = false
+
+    // A conservative fallback when macOS reports Secure Event Input. The
+    // public signal is session-wide; no field contents are queried.
+    #if BORNO_TESTING
+    var secureInput: () -> Bool = { false }
+    #else
+    private let secureInput: () -> Bool = { IsSecureEventInputEnabled() }
+    #endif
+
+    override func activateServer(_ sender: Any!) {
+        guard Thread.isMainThread, state != .closed, let object = host(from: sender)?.object else { return }
+        if state == .active, clientObject === object { return }
+        invalidateComposition()
+        epoch &+= 1
+        clientObject = object
+        state = .active
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        guard Thread.isMainThread, let host = host(from: sender),
+              isOwner(host.object, epoch: epoch) else { return }
+        let endingEpoch = epoch
+        if !inHostTransaction {
+            _ = transact(.finalize, client: host.client, object: host.object)
+        }
+        if isOwner(host.object, epoch: endingEpoch) { stop(as: .suspended) }
+    }
+
+    override func inputControllerWillClose() {
+        guard Thread.isMainThread else { return }
+        stop(as: .closed)
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        guard Thread.isMainThread, let host = host(from: sender),
+              isOwner(host.object, epoch: epoch) else { return }
+        _ = transact(.finalize, client: host.client, object: host.object)
+    }
+
+    override func cancelComposition() {
+        guard Thread.isMainThread, let host = host(from: clientObject),
+              isOwner(host.object, epoch: epoch) else { return }
+        _ = transact(.escape, client: host.client, object: host.object)
+    }
+
+    override func composedString(_ sender: Any!) -> Any! {
+        guard Thread.isMainThread, !secureInput(), let object = host(from: sender)?.object,
+              isOwner(object, epoch: epoch) else { return "" as NSString }
+        return (draft?.text ?? "") as NSString
+    }
+
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard Thread.isMainThread, let event, event.type == .keyDown,
+              !inHostTransaction, let host = host(from: sender) else { return false }
+        // A first event may precede explicit activation; a late event after
+        // deactivation never implicitly opens a new session.
+        if state == .awaitingClient { activateServer(sender) }
+        guard isOwner(host.object, epoch: epoch) else { return false }
+        if secureInput() {
+            invalidateComposition()
+            return false
+        }
+        return transact(normalize(event), client: host.client, object: host.object, securedAtEntry: true)
+    }
+
+    private func normalize(_ event: NSEvent) -> BornoKey {
+        if !event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty
+            || server()?.lastKeyEventWasDeadKey() == true {
+            return .finalize
+        }
+        switch event.keyCode {
+        case UInt16(kVK_Delete): return .backspace
+        case UInt16(kVK_Escape): return .escape
+        case UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter): return .enter
+        case UInt16(kVK_Tab), UInt16(kVK_LeftArrow), UInt16(kVK_RightArrow),
+             UInt16(kVK_UpArrow), UInt16(kVK_DownArrow), UInt16(kVK_Home),
+             UInt16(kVK_End), UInt16(kVK_PageUp), UInt16(kVK_PageDown), UInt16(kVK_ForwardDelete):
+            return .finalize
+        default:
+            guard let characters = event.characters, !characters.isEmpty,
+                  characters.utf8.prefix(Int(BORNO_MAX_EVENT_BYTES) + 1).count <= Int(BORNO_MAX_EVENT_BYTES)
+            else { return .finalize }
+            return .text(characters)
+        }
+    }
+
+    private func transact(_ key: BornoKey, client: any IMKTextInput, object: AnyObject,
+                          securedAtEntry: Bool = false) -> Bool {
+        guard !inHostTransaction, let bridge, isOwner(object, epoch: epoch) else { return false }
+        guard securedAtEntry || !secureInput() else {
+            invalidateComposition()
+            return false
+        }
+        let canStart = Self.couldBePhonetic(key)
+        guard draft != nil || canStart else { return false }
+        inHostTransaction = true
+        defer { inHostTransaction = false }
+        let expectedEpoch = epoch
+
+        // Query only BEFORE a text mutation. IMK can queue a mark update
+        // until we return from handle(_:client:). Reading it back in this
+        // same callback originally stranded the first mark and lost the word.
+        let reported = Self.report(client.markedRange())
+        guard isOwner(object, epoch: expectedEpoch) else { return false }
+        let rawSelection = client.selectedRange()
+        guard isOwner(object, epoch: expectedEpoch) else { return false }
+        let selection = Self.valid(rawSelection) ? rawSelection : nil
+
+        var before = draft
+        if var prior = before {
+            if Self.stillOwned(&prior, report: reported, selection: selection, canContinue: canStart) {
+                before = prior
+            } else {
+                invalidateComposition()
+                before = nil
+            }
+        }
+        if before == nil {
+            // If the host removed our old mark, a valid incoming letter can
+            // begin a fresh word instead of leaking out as raw Latin.
+            guard canStart, (selection?.length ?? 0) == 0 else { return false }
+            if case .range = reported { return false } // never take someone else's mark
+            guard client.supportsUnicode(), isOwner(object, epoch: expectedEpoch) else { return false }
+        }
+
+        guard !secureInput() else { invalidateComposition(); return false }
+        guard let edit = bridge.step(key) else {
+            self.bridge = nil
+            draft = nil
+            return false
+        }
+        let anchor = before?.anchor ?? selection?.location
+        switch edit.operation {
+        case BORNO_EDIT_NONE:
+            draft = edit.pending ? (before ?? Draft(anchor: anchor)) : nil
+        case BORNO_EDIT_MARK:
+            var next = before ?? Draft(anchor: anchor)
+            let units = next.history.record(edit.text)
+            guard edit.pending, units > 0, (anchor ?? 0) < Int.max - next.history.maxCurrentWidth else {
+                invalidateComposition()
+                return false
+            }
+            next.anchor = anchor
+            next.text = edit.text
+            draft = next
+            client.setMarkedText(edit.text as NSString, selectionRange: NSRange(location: units, length: 0),
+                                 replacementRange: Self.currentMarkOrCaret)
+        case BORNO_EDIT_CLEAR_MARK:
+            if draft?.text.isEmpty == false {
+                // With neither an observed mark nor a known collapsed caret,
+                // an empty replacement could delete an unrelated selection.
+                guard Self.canClear(report: reported, selection: selection) else {
+                    invalidateComposition()
+                    return false
+                }
+                draft = edit.pending ? Draft(anchor: anchor) : nil
+                client.setMarkedText("" as NSString, selectionRange: NSRange(location: 0, length: 0),
+                                     replacementRange: Self.currentMarkOrCaret)
+            } else {
+                draft = edit.pending ? Draft(anchor: anchor) : nil
+            }
+        case BORNO_EDIT_INSERT:
+            guard !edit.text.isEmpty else { invalidateComposition(); return false }
+            // Reset before invoking the client in case it asks for another commit.
+            draft = nil
+            client.insertText(edit.text as NSString, replacementRange: Self.currentMarkOrCaret)
+        default:
+            invalidateComposition()
+            return false
+        }
+        return edit.consumed
+    }
+
+    private static func stillOwned(
+        _ prior: inout Draft, report: MarkReport, selection: NSRange?, canContinue: Bool
+    ) -> Bool {
+        if prior.text.isEmpty {
+            if case .range = report { return false }
+            guard let selection else { return true }
+            return selection.length == 0 && (prior.anchor == nil || selection.location == prior.anchor)
+        }
+        switch report {
+        case .range(let span):
+            guard (prior.anchor == nil || prior.anchor == span.location),
+                  prior.history.knows(span.length) else { return false }
+            // The mark and caret can be reported asynchronously. Accept a
+            // previous collapsed caret only at an exact known mark endpoint;
+            // an unrelated selection or guessed replacement is not allowed.
+            guard consistentCaret(selection, anchor: span.location,
+                                  width: max(span.length, prior.history.maxCurrentWidth),
+                                  history: prior.history) else { return false }
+            prior.anchor = span.location
+            prior.history.acknowledge(span.length)
+            prior.provisionalUpdates = 0
+            return true
+        case .unavailable:
+            // Hosts can omit TSM range reporting altogether. Stay bound to
+            // this controller/client and use only its native mark sentinel,
+            // never a guessed document replacement range.
+            guard let selection else { return true }
+            guard selection.length == 0 else { return false }
+            guard let anchor = prior.anchor else { return true }
+            return consistentCaret(selection, anchor: anchor,
+                                   width: prior.history.maxCurrentWidth, history: prior.history)
+        case .none:
+            // An absent verified mark was removed by the host. Also never
+            // commit or erase an invisible, never-confirmed mark. Admit one
+            // extra content update if the host still reports the old anchor.
+            guard prior.history.observed == 0, prior.provisionalUpdates == 0, canContinue,
+                  let selection, selection.length == 0, selection.location == prior.anchor else { return false }
+            prior.provisionalUpdates += 1
+            return true
+        }
+    }
+
+    private static func consistentCaret(_ selection: NSRange?, anchor: Int, width: Int, history: MarkHistory) -> Bool {
+        guard let selection else { return true }
+        guard selection.location >= anchor, anchor <= Int.max - width else { return false }
+        if NSMaxRange(selection) <= anchor + width { return true }
+        return selection.length == 0 && history.knows(selection.location - anchor)
+    }
+
+    private static func canClear(report: MarkReport, selection: NSRange?) -> Bool {
+        if case .range = report { return true }
+        return selection?.length == 0
+    }
+
+    private static func report(_ range: NSRange) -> MarkReport {
+        // The SDK distinguishes no mark from unavailable document access.
+        if range.location == NSNotFound, range.length == 0 { return .none }
+        guard valid(range) else { return .unavailable }
+        return range.length == 0 ? .none : .range(range)
+    }
+
+    private func host(from sender: Any?) -> (object: AnyObject, client: any IMKTextInput)? {
+        guard let client = sender as? any IMKTextInput else { return nil }
+        return (client as AnyObject, client)
+    }
+
+    private func isOwner(_ object: AnyObject, epoch expected: UInt64) -> Bool {
+        state == .active && clientObject === object && epoch == expected
+    }
+
+    private func invalidateComposition() {
+        draft = nil
+        if let bridge, bridge.step(.reset) == nil { self.bridge = nil }
+    }
+
+    private func stop(as next: State) {
+        invalidateComposition()
+        epoch &+= 1
+        clientObject = nil
+        state = next
+    }
+
+    private static func valid(_ range: NSRange) -> Bool {
+        range.location >= 0 && range.length >= 0
+            && range.location != NSNotFound && range.length < NSNotFound
+            && range.location <= Int.max - range.length
+    }
+
+    private static func couldBePhonetic(_ key: BornoKey) -> Bool {
+        guard case .text(let text) = key, text.utf8.count == 1, let byte = text.utf8.first else {
+            return false
+        }
+        // Rust alone determines which letters, digits and operators are phonetic.
+        return (0x21...0x7E).contains(byte)
+    }
+}

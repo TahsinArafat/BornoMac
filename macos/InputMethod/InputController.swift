@@ -125,6 +125,10 @@ final class BornoInputController: IMKInputController {
     private let secureInput: () -> Bool = { IsSecureEventInputEnabled() }
     #endif
 
+    deinit {
+        if Thread.isMainThread { candidates.dismissIfOrphaned() }
+    }
+
     override func activateServer(_ sender: Any!) {
         guard Thread.isMainThread, state != .closed else { return }
         let requested = host(from: sender)?.object
@@ -237,8 +241,9 @@ final class BornoInputController: IMKInputController {
             switch event.keyCode {
             case UInt16(kVK_DownArrow), UInt16(kVK_UpArrow):
                 let direction = event.keyCode == UInt16(kVK_DownArrow) ? 1 : -1
-                if candidateAnchor(for: shown) != nil, isOwner(host.object, epoch: shown.activation),
-                   candidates.move(for: self, delta: direction) { return true }
+                if let geometry = candidateAnchor(for: shown), geometry.alternatesAllowed,
+                   isOwner(host.object, epoch: shown.activation),
+                   candidates.move(for: self, delta: direction, at: geometry.rect) { return true }
             case UInt16(kVK_Escape):
                 if candidates.selected(for: self) != nil {
                     // First Escape exits deliberate candidate browsing. The
@@ -260,45 +265,93 @@ final class BornoInputController: IMKInputController {
         return transact(key, client: host.client, object: host.object, securedAtEntry: true)
     }
 
-    /// Only usable on the main thread. The optional worker sees the Rust
-    /// snapshot, never the host object or a value captured from the document.
-    func candidateSource(for stamp: BornoCandidateStamp) -> BornoBridge? {
+    /// The optional worker sees the Rust snapshot, never a host object or any
+    /// value read from the document. English/mixed drafts are not previews.
+    func candidateSource(for stamp: BornoCandidateStamp) -> BornoCandidateInput? {
         guard !inHostTransaction, !secureInput(), state == .active, clientObject != nil,
-              candidateSession == stamp.session, epoch == stamp.activation,
-              let draft, draft.revision == stamp.composition, !draft.text.isEmpty
+              candidateSession == stamp.session, epoch == stamp.activation, let bridge,
+              let draft, draft.revision == stamp.composition, Self.canPreview(draft.text)
         else { return nil }
-        return bridge
+        return BornoCandidateInput(bridge: bridge, literal: draft.text)
     }
 
-    func candidateAnchor(for stamp: BornoCandidateStamp) -> NSRect? {
+    private static func canPreview(_ text: String) -> Bool {
+        var bengali = false
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x0980...0x09FF: bengali = true
+            case 0x0964, 0x0965, 0x200C, 0x200D: continue
+            default: return false
+            }
+        }
+        return bengali
+    }
+
+    func candidateAnchor(for stamp: BornoCandidateStamp) -> BornoCandidateGeometry? {
         guard candidateSource(for: stamp) != nil, let host = host(from: clientObject),
               var prior = draft else { return nil }
         inHostTransaction = true
         defer { inHostTransaction = false }
-        let report = Self.report(host.client.markedRange())
-        guard isOwner(host.object, epoch: stamp.activation), case .range(let span) = report else { return nil }
-        let selection = host.client.selectedRange()
-        guard isOwner(host.object, epoch: stamp.activation), Self.valid(selection),
-              selection.length == 0,
-              Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
-        else { return nil }
-
-        var anchor = host.client.firstRect(forCharacterRange: NSRange(location: NSMaxRange(span), length: 0),
-                                           actualRange: nil)
-        guard isOwner(host.object, epoch: stamp.activation) else { return nil }
-        if !Self.usableCaret(anchor) {
-            // Some hosts supply their line geometry only through this native
-            // method. Request no document strings or surrounding content.
-            _ = host.client.attributes(forCharacterIndex: NSMaxRange(span) - 1, lineHeightRectangle: &anchor)
+        func current() -> Bool {
+            !secureInput() && isOwner(host.object, epoch: stamp.activation)
+                && draft?.revision == stamp.composition
         }
-        guard !secureInput(), isOwner(host.object, epoch: stamp.activation),
-              draft?.revision == stamp.composition, Self.usableCaret(anchor) else { return nil }
-        return anchor.standardized
+
+        let report = Self.report(host.client.markedRange())
+        guard current() else { return nil }
+        let rawSelection = host.client.selectedRange()
+        guard current() else { return nil }
+        let selection = Self.valid(rawSelection) ? rawSelection : nil
+        guard selection?.length == 0 || rawSelection.location == NSNotFound else { return nil }
+
+        let verifiedSpan: NSRange?
+        switch report {
+        case .range(let span):
+            guard Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
+            else { return nil }
+            verifiedSpan = span
+        case .unavailable:
+            // A native current caret at our known endpoint can anchor a
+            // literal-only preview, but cannot authorize an alternate edit.
+            guard let selection, let start = prior.anchor, selection.location >= start,
+                  selection.location == start || prior.history.knows(selection.location - start)
+            else { return nil }
+            verifiedSpan = nil
+        case .none:
+            return nil // e.g. mark has not caught up; caller may briefly retry
+        }
+
+        var ranges: [NSRange] = []
+        if let span = verifiedSpan {
+            ranges.append(NSRange(location: NSMaxRange(span), length: 0))
+            ranges.append(span)
+        }
+        if let selection, !ranges.contains(selection) { ranges.append(selection) }
+        for range in ranges {
+            let rect = host.client.firstRect(forCharacterRange: range, actualRange: nil)
+            guard current() else { return nil }
+            if Self.usableCaret(rect) {
+                return BornoCandidateGeometry(rect: rect.standardized, alternatesAllowed: verifiedSpan != nil)
+            }
+        }
+
+        // Some hosts supply the line rectangle only through this native
+        // method. Try a known mark or caret index, never text or arbitrary 0.
+        if let position = verifiedSpan.map({ NSMaxRange($0) - 1 }) ?? selection?.location {
+            var line = NSRect.zero
+            _ = host.client.attributes(forCharacterIndex: position, lineHeightRectangle: &line)
+            guard current(), Self.usableCaret(line) else { return nil }
+            return BornoCandidateGeometry(rect: line.standardized, alternatesAllowed: verifiedSpan != nil)
+        }
+        return nil
     }
 
     private static func usableCaret(_ rect: NSRect) -> Bool {
-        rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
-            && rect.height > 0 && rect.height <= 256 && abs(rect.width) <= 4096
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite,
+              !rect.origin.x.isSubnormal, !rect.origin.y.isSubnormal, !rect.width.isSubnormal,
+              rect.height >= 1, rect.height <= 256, abs(rect.width) <= 4096 else { return false }
+        let coordinate = NSPoint(x: rect.midX, y: rect.midY)
+        return NSScreen.screens.contains { $0.frame.contains(coordinate) }
     }
 
     private func normalize(_ event: NSEvent) -> BornoKey {
@@ -413,7 +466,8 @@ final class BornoInputController: IMKInputController {
             if let candidate, candidate.stamp.session == candidateSession,
                candidate.stamp.activation == expectedEpoch,
                candidate.stamp.composition == before?.revision, case .enter = key,
-               case .range = reported, selection?.length == 0 {
+               case .range = reported,
+               selection?.length == 0 || rawSelection.location == NSNotFound {
                 finalText = candidate.text
             } else {
                 finalText = edit.text

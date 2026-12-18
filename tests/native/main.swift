@@ -18,6 +18,10 @@ private final class Client: NSObject, IMKTextInput {
     var decomposeCommits = false
     var forcedMarkRange: NSRange?
     var candidateRect: NSRect = .zero
+    var candidateRectFor: ((NSRange) -> NSRect)?
+    var candidateLineRect: NSRect = .zero
+    var hideMarkReads = 0
+    var unavailableMarkReads = 0
     var forcedSelectionRange: NSRange?
     var selectionLag = 0
     var retirementLag = 0
@@ -90,6 +94,14 @@ private final class Client: NSObject, IMKTextInput {
     }
     func markedRange() -> NSRange {
         didQueryMark?()
+        if hideMarkReads > 0 {
+            hideMarkReads -= 1
+            return NSRange(location: NSNotFound, length: 0)
+        }
+        if unavailableMarkReads > 0 {
+            unavailableMarkReads -= 1
+            return NSRange(location: NSNotFound, length: NSNotFound)
+        }
         guard availableRanges, !unknownMarkButKnownCaret else {
             return NSRange(location: NSNotFound, length: NSNotFound)
         }
@@ -119,7 +131,10 @@ private final class Client: NSObject, IMKTextInput {
     func characterIndex(for point: NSPoint, tracking: IMKLocationToOffsetMappingMode,
                         inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { NSNotFound }
     func attributes(forCharacterIndex index: Int,
-                    lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! { [:] }
+                    lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
+        lineRect?.pointee = candidateLineRect
+        return [:]
+    }
     func validAttributesForMarkedText() -> [Any]! { [] }
     func overrideKeyboard(withKeyboardNamed keyboardUniqueName: String!) {}
     func selectMode(_ modeIdentifier: String!) {}
@@ -131,7 +146,9 @@ private final class Client: NSObject, IMKTextInput {
     func string(from range: NSRange, actualRange: NSRangePointer!) -> String! {
         fatalError("The IME must not fetch text from the client.")
     }
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect { candidateRect }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect {
+        candidateRectFor?(range) ?? candidateRect
+    }
 }
 
 private struct Rig {
@@ -598,14 +615,30 @@ do {
     check(noBound.client.view.string == "Z", "unknown owner receives no Borno edit")
 }
 
+do {
+    let rig = Rig("resume authorization expires", prefix: "🧪", suffix: "Z")
+    var clock: TimeInterval = 1_000
+    rig.controller.handoffClock = { clock }
+    rig.type("ami")
+    rig.client.retirementLag = 2
+    rig.controller.deactivateServer(rig.client)
+    clock += 0.5
+    rig.controller.activateServer(rig.client)
+    check(!rig.key("b"), "expired handoff does not excuse a potentially foreign mark")
+    check(rig.client.view.string == "🧪আমিZ" && rig.client.inserts == 1, "expired geometry cannot overwrite")
+    rig.client.retirementLag = 0
+    _ = rig.client.markedRange() // drain the fake's final delayed report
+    check(rig.key("b") && rig.shown == "ব", "fresh verified geometry resumes ordinary typing")
+}
+
 private let down = UInt16(kVK_DownArrow)
 private let up = UInt16(kVK_UpArrow)
 private let syntheticCaret = NSRect(x: 400, y: 500, width: 0, height: 18)
 
-private func pendingOptions(_ rig: Rig, timeout: TimeInterval = 1.0) -> ([String], Int)? {
+private func pendingOptions(_ rig: Rig, atLeast count: Int = 2, timeout: TimeInterval = 1.0) -> ([String], Int)? {
     let until = Date().addingTimeInterval(timeout)
     repeat {
-        if let shown = BornoCandidateService.shared.testSnapshot(for: rig.controller) { return shown }
+        if let shown = BornoCandidateService.shared.testSnapshot(for: rig.controller), shown.0.count >= count { return shown }
         RunLoop.current.run(until: Date().addingTimeInterval(0.004))
     } while Date() < until
     return nil
@@ -684,7 +717,7 @@ do {
     secure.client.candidateRect = syntheticCaret
     secure.type("bhalo")
     secure.controller.secureInput = { true }
-    check(pendingOptions(secure, timeout: 0.09) == nil, "secure change discards pending suggestions")
+    check(pendingOptions(secure, atLeast: 1, timeout: 0.09) == nil, "secure change discards pending suggestions")
     check(!secure.key("b", code: UInt16(kVK_ANSI_B)), "secure input bypasses the reducer")
 }
 
@@ -696,7 +729,91 @@ do {
     check(rig.key("\u{7F}", code: backspace), "new revision differs from the prior snapshot")
     check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "old snapshot gone before reply")
     check(rig.key(" "), "commit before the new query returns")
-    check(pendingOptions(rig, timeout: 0.10) == nil, "neither revision reopens the panel after commit")
+    check(pendingOptions(rig, atLeast: 1, timeout: 0.10) == nil, "neither revision reopens the panel after commit")
+}
+
+do {
+    let rig = Rig("literal preview without dictionary matches")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("xyzz")
+    let typed = rig.shown
+    check(!typed.isEmpty && pendingOptions(rig, atLeast: 1)?.0 == [typed],
+          "no lexicon match still has the correctly rendered typed row")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == [typed],
+          "empty alternate result does not remove the literal preview")
+    check(!rig.key("\u{F701}", code: down) && rig.client.view.string == typed,
+          "Down with literal only behaves as a host navigation key")
+}
+
+do {
+    let service = BornoCandidateService.shared
+    service.testSkipWorker = true
+    let rig = Rig("literal preview when ranking is unavailable")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    check(pendingOptions(rig, atLeast: 1)?.0 == ["ভাল"], "literal appears independently of index startup")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+    check(service.testSnapshot(for: rig.controller)?.0 == ["ভাল"] && rig.client.inserts == 0,
+          "unavailable worker leaves typed-only guidance without edits")
+    check(rig.key(" "), "Space commits even with ranking unavailable")
+    check(rig.client.view.string == "ভাল " && service.testSnapshot(for: rig.controller) == nil,
+          "unavailable worker does not change commit")
+    service.testSkipWorker = false
+}
+
+do {
+    let rig = Rig("geometry lag plus full-span fallback", prefix: "🧪", suffix: "Z")
+    rig.type("bhalo")
+    rig.client.hideMarkReads = 2
+    rig.client.candidateRectFor = { range in
+        range.length > 0 ? syntheticCaret : NSRect(x: 800_000, y: 900_000, width: 0, height: 15)
+    }
+    rig.client.forcedSelectionRange = NSRange(location: NSNotFound, length: NSNotFound)
+    check(pendingOptions(rig)?.0.dropFirst().first == "ভালো",
+          "bounded reads recover after a late mark, bad end rectangle, and unpublished selection")
+    check(rig.key("\u{F701}", code: down) && rig.key("\r", code: enter),
+          "explicit candidate commit accepts a verified mark even without a selection range")
+    check(rig.client.view.string == "🧪ভালোZ" && rig.client.inserts == 1, "verified mark replaced once")
+}
+
+do {
+    let rig = Rig("caret-only preview upgrades when the mark arrives")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    rig.client.unavailableMarkReads = 2
+    check(pendingOptions(rig, atLeast: 1)?.0 == ["ভাল"], "temporarily unavailable mark still shows the typed preview")
+    check(pendingOptions(rig)?.0.dropFirst().first == "ভালো",
+          "verified mark arriving later upgrades the same preview without a new key")
+    check(rig.key(" ") && rig.client.view.string == "ভাল ", "late upgrade never silently corrects")
+}
+
+do {
+    let rig = Rig("caret-only geometry does not arm alternates", prefix: "🧪", suffix: "Z")
+    rig.client.unknownMarkButKnownCaret = true
+    rig.client.candidateLineRect = syntheticCaret
+    rig.type("bhalo")
+    check(pendingOptions(rig, atLeast: 1)?.0 == ["ভাল"],
+          "verified current caret with no mark geometry anchors a literal-only preview")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == ["ভাল"],
+          "no exact mark means there is no selectable alternate")
+    check(!rig.key("\u{F701}", code: down) && rig.client.view.string == "🧪ভালZ",
+          "typed-only caret fallback never intercepts host navigation")
+    rig.type("bhalo")
+    rig.client.forcedSelectionRange = NSRange(location: 0, length: 0)
+    check(pendingOptions(rig, atLeast: 1, timeout: 0.08) == nil,
+          "an unrelated caret cannot borrow or display the previous preview")
+}
+
+do {
+    let rig = Rig("no preview in a Latin draft")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("Borno\\\\")
+    check(rig.shown == "Borno", "literal escape outputs actual Latin")
+    check(pendingOptions(rig, atLeast: 1, timeout: 0.08) == nil, "no suggestion panel for English")
+    check(rig.key(" "), "Latin literal still commits without a panel")
+    check(rig.client.view.string == "Borno ", "Latin content is untouched")
 }
 
 do {
@@ -714,14 +831,18 @@ do {
     if let preview = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"] {
         let directory = URL(fileURLWithPath: preview, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for (name, theme) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        for (name, theme, rows, chosen) in [
+            ("light", NSAppearance.Name.aqua, ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], 1),
+            ("dark", NSAppearance.Name.darkAqua, ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], 1),
+            ("typed-dark", NSAppearance.Name.darkAqua, ["অজানা"], 0),
+            ("typed-light", NSAppearance.Name.aqua, ["অজানা"], 0),
+        ] {
             guard let appearance = NSAppearance(named: theme) else { fatalError("missing system appearance") }
             var rendered: Data?
             appearance.performAsCurrentDrawingAppearance {
                 let window = BornoCandidateWindow()
                 window.appearance = appearance
-                let content = BornoCandidateWindow.content(
-                    words: ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], highlight: 1)
+                let content = BornoCandidateWindow.content(words: rows, highlight: chosen)
                 window.setContentSize(content.frame.size)
                 window.contentView = content
                 content.layoutSubtreeIfNeeded()

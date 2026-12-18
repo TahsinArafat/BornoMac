@@ -1,6 +1,6 @@
 # Borno
 
-**Native development build for Apple Silicon (0.3.0).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. Word suggestions use a small offline sample vocabulary. No network, clipboard access, global key monitor, dependency download, or separate daemon is required.
+**Native development build for Apple Silicon (0.3.1).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. Word suggestions use a small offline sample vocabulary. No network, clipboard access, global key monitor, dependency download, or separate daemon is required.
 
 Borno's macOS controller uses the same phonetic profile as the standalone Rust CLI.
 See [CORE.md](CORE.md) for more examples and known layout differences.
@@ -9,14 +9,14 @@ provenance, developer CLI, and measured engine performance.
 
 ## Build and verify
 
-**Latest verified build:** `build/releases/0.3.0/Borno.app` (also `build/latest/Borno.app`).
-**Rollback build:** `build/releases/0.2.2/Borno.app` (Git tag `v0.2.2`).
+**Latest verified build:** `build/releases/0.3.1/Borno.app` (also `build/latest/Borno.app`).
+**Rollback build:** `build/releases/0.3.0/Borno.app` (Git tag `v0.3.0`).
 The installed source is not updated by building.
 
 On an Apple Silicon Mac with Xcode Command Line Tools and stable Rust (1.85 or newer):
 
 ```sh
-make BUILD="$PWD/build/borno-0.3.0" verify
+make BUILD="$PWD/build/borno-0.3.1" verify
 ```
 
 The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The build reports the architecture, links against Apple frameworks, ad-hoc signs the development app and verifies the signature. It installs nothing. The command places the compiled app under the selected build directory. The current minimum deployment target is 13.0, not a compatibility claim for that untested macOS version. Intermediate outputs stay in `build/`.
@@ -55,9 +55,11 @@ typed; **ভালো** should appear as the first alternate. Press **Down**, th
 **Return** to apply the highlighted alternate. Ordinary **Return** and
 **Space** still commit the typed spelling. **Escape** first closes an active
 candidate selection without changing the draft; press it again to cancel
-the draft. Tab, Left/Right and shortcuts are not repurposed. On hosts that
-cannot verify the mark or its caret geometry, Borno simply keeps typing
-without showing a panel.
+the draft. Tab, Left/Right and shortcuts are not repurposed. A word with
+no alternate still gets a **Phonetic preview** row. Try `xyzz` as a synthetic
+no-match example. If a host supplies a verified caret but no mark range,
+Borno shows the typed row only. When it gives Borno neither a trustworthy
+mark nor caret, no panel is shown.
 
 The app and input-source artwork use Bengali **ব** (U+09AC), the letter
 mapped by `b` in the [official Borno layout](https://borno.codepotro.com/docs/guide/layout-borno.html).
@@ -88,9 +90,16 @@ Nothing automatically migrates or removes the earlier source. To remove
 this test build, select another input source, remove **Borno** from the
 list, and remove only the **Borno.app** copy you installed.
 
-The automated suite reproduces the older one-character fallback, the
-0.2.0 delayed-mark failure, and the 0.2.1 next-word failure when a host kept
-reporting a mark after Space or Escape. The controller checks bounded
+For a source-switch check, use a blank document: type `ami` in Borno,
+switch to ABC and back, then immediately type `ba`. Borno 0.3.1 fixes a
+reproduced case where the same field still reported the just-committed
+mark after reactivation. The first letters Borno actually receives should
+stay Bengali. It cannot change keys macOS routed to ABC before the switch
+reached Borno, and does not use a global event monitor or request access.
+
+The automated suite reproduces the older one-character fallback, delayed
+AppKit marks during typing and after Space or Escape, and first keys after
+same-client reactivation. The controller checks bounded
 histories of exact UTF-16 widths at the same client and anchor. It allows a
 just-retired mark report only with a matching next caret, and refuses
 unrelated ranges or selections. The fixture uses actual AppKit text views
@@ -98,7 +107,7 @@ and synthetic IMK clients, not your keystrokes. The isolated server smoke
 does not register a system input source. The native fixture verifies both
 candidate commit paths and offscreen light and dark renders. A real
 installation, the input-menu icon at runtime, VoiceOver, and cross-process
-TextEdit/browser/VS Code checks for 0.3.0 are still outstanding. The local bundle is
+TextEdit/browser/VS Code checks for 0.3.1 are still outstanding. The local bundle is
 ad-hoc signed and is not a notarized release.
 
 See [the architecture](ARCHITECTURE.md) for later milestones, privacy, benchmarks, and reference provenance. This milestone uses independently written code and shared spelling examples as behavior checks. None of the reference projects' code, rules tables, binaries, images or dictionaries is bundled.

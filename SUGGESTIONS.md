@@ -1,9 +1,12 @@
 # Offline suggestions
 
-Borno 0.3.0 connects the standalone Rust index to a non-activating native
+Borno 0.3.1 connects the standalone Rust index to a non-activating native
 AppKit panel. It keeps the typed Bengali as the first row and only changes
 the committed word when you choose an alternate with Down and apply it with
-Return. The previous installed build is not replaced by compiling this one.
+Return. The **Phonetic preview** row is painted before optional ranking and
+stays visible when an index is unavailable, a word has no matches, or only
+safe caret geometry is available. The previous installed build is not
+replaced by compiling this one.
 
 ## Try it on synthetic input
 
@@ -36,6 +39,10 @@ shell. No candidate is accepted or written back automatically.
    schedules one short main-loop debounce and polls only an active query
    for a bounded time. The worker parks when idle and loads the seed itself.
    Native eligibility and geometry are rechecked before showing a result.
+   A short, bounded retry accepts hosts that publish marks after the event
+   callback. Try the end of the known mark, the full mark, and then verified
+   caret/line geometry. Do not reuse a location from another client or guess
+   from the mouse position. A known caret without a mark is typed-only.
 3. Results include the original *(session, activation, composition, lexicon,
    settings)* identity. The mailbox serial rejects superseded work even when
    submitted IDs coincide. At presentation, a controller must additionally
@@ -71,7 +78,7 @@ development vocabulary: 197 independently selected reading rows covering
 for examples, **not** corpus frequencies. No entries or rankings were
 extracted from BornoTSF, Kiebord, Lekho, Bongo, iAvro, another dictionary, or
 user data. No external code, dependency, or network access was added.
-The 0.3.0 development app and standalone CLI embed this TSV.
+The development app and standalone CLI embed this TSV.
 Its SHA-256 is `18e4d3fbcad565f581c38d373ea894485e18a877a853e38b0c219c353459aae3`.
 
 For a public vocabulary, approve per-file redistribution provenance and
@@ -87,7 +94,7 @@ developer TSV once there is a licensed corpus and a size/latency reason.
 cargo test --locked --offline -p borno-lexicon
 cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 cargo run --locked --offline --release -p borno-lexicon --example bench-suggestions
-make BUILD="$PWD/build/borno-0.3.0" verify
+make BUILD="$PWD/build/borno-0.3.1" verify
 ```
 
 Ten tests cover ranking, case, Bengali canonical equivalences and joiners,
@@ -110,6 +117,6 @@ each; observed range 16.32–18.31 ms). The warm worker result is well within
 the 20 ms design budget **in this harness**. The detection loop yields and
 checks for the result; it is not production polling and excludes native
 field events, drawing, real dictionary quality, cold I/O, and process memory.
-The 0.3.0 build verifies candidate behavior on synthetic clients and
-renders light/dark previews offscreen. Real cross-process panel timing and
+The 0.3.1 build verifies candidate behavior, safe geometry fallbacks, and reactivation
+on synthetic clients and renders typed-only and multi-row light/dark previews offscreen. Real cross-process panel timing and
 installation are not covered by this benchmark.

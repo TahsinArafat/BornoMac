@@ -1,6 +1,6 @@
 # Offline suggestions
 
-Borno 0.3.1 connects the standalone Rust index to a non-activating native
+Borno 0.3.2 connects the standalone Rust index to a non-activating native
 AppKit panel. It keeps the typed Bengali as the first row and only changes
 the committed word when you choose an alternate with Down and apply it with
 Return. The **Phonetic preview** row is painted before optional ranking and
@@ -94,7 +94,7 @@ developer TSV once there is a licensed corpus and a size/latency reason.
 cargo test --locked --offline -p borno-lexicon
 cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 cargo run --locked --offline --release -p borno-lexicon --example bench-suggestions
-make BUILD="$PWD/build/borno-0.3.1" verify
+make BUILD="$PWD/build/borno-0.3.2" verify
 ```
 
 Ten tests cover ranking, case, Bengali canonical equivalences and joiners,
@@ -117,6 +117,6 @@ each; observed range 16.32–18.31 ms). The warm worker result is well within
 the 20 ms design budget **in this harness**. The detection loop yields and
 checks for the result; it is not production polling and excludes native
 field events, drawing, real dictionary quality, cold I/O, and process memory.
-The 0.3.1 build verifies candidate behavior, safe geometry fallbacks, and reactivation
+The 0.3.2 build verifies candidate behavior, safe geometry fallbacks, and reactivation
 on synthetic clients and renders typed-only and multi-row light/dark previews offscreen. Real cross-process panel timing and
 installation are not covered by this benchmark.

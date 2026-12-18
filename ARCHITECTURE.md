@@ -98,11 +98,15 @@ Each owning output starts empty, including on error. Validate UTF-8, lengths and
 
 **Candidate contract.** Synchronous raw/phonetic result is always usable; async ranking cannot replace preedit or selection automatically. Worker input and response carry `(sessionID, activationEpoch, compositionRevision, lexiconRevision, settingsRevision)`. On each key, issue the newest bounded request; cancel obsolete work cooperatively. Keep a bounded executor (start with one worker and one replaceable pending request per active controller, release slots on deactivation); never spawn a thread per key. On completion, return to the UI thread and apply only if all five IDs match, the client still owns focus and the matching mark, and no teardown/commit occurred. Results carry stable IDs within their snapshot, and the literal option stays first by default. Finalization reads the last displayed selection, never waits for ranking. Hide candidates rather than steal focus when screen geometry is invalid. VoiceOver labels and keyboard navigation are required before the panel ships.
 
-**M3 developer checkpoint (0.3.1):** See [offline suggestions](SUGGESTIONS.md)
+**M3 developer checkpoint (0.3.2):** See [offline suggestions](SUGGESTIONS.md)
 for the deterministic index, mailbox, and native candidate panel. The
 additive C ABI snapshots only a matching reducer revision. Swift renders a
 typed-row preview independently of ranking, does bounded geometry retries,
 and requires a verified owning mark before offering or committing alternates.
+Read-only geometry is separately guarded so it can discard stale results
+rather than making a reentrant, delivered phonetic key pass through. The
+existing panel keeps its last verified same-word caret briefly during edits,
+but its stale alternatives are revoked before changing the composition.
 For a quick explicit handoff, an exact retired span can survive at most
 450 ms for the same client and matching caret, but not any draft/text or
 pending search. The listener registers before optional worker setup. Any key

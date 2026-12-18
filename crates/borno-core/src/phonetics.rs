@@ -66,6 +66,7 @@ enum Unit {
         last: char,
     },
     InitialYa,
+    ShorthandShaBeforeTa,
     Ra,
     Ya {
         hard: bool,
@@ -227,7 +228,25 @@ fn token(bytes: &[u8], profile: Profile) -> (Unit, usize) {
     if bytes.starts_with(b"NG") {
         return (Stem('ঞ'), 2);
     }
+    // On desktop these explicit two-key conjuncts win before a following
+    // h can turn the second letter into a different, aspirated consonant.
+    // Do not apply this to nTh, NTh, NDh or plain Dh/Th.
+    if c == Some(b'h') {
+        let explicit = match (a, b) {
+            (b'l', Some(b'D')) => Some(('ল', 'ড')),
+            (b'n', Some(b'D')) => Some(('ন', 'ড')),
+            (b'l', Some(b'T')) => Some(('ল', 'ট')),
+            (b's', Some(b'T')) => Some(('স', 'ট')),
+            (b'T', Some(b'T')) => Some(('ট', 'ট')),
+            (b'D', Some(b'D')) => Some(('ড', 'ড')),
+            _ => None,
+        };
+        if let Some((first, last)) = explicit {
+            return (Joint(first, last), 2);
+        }
+    }
     match (a, b, c) {
+        (b'S', Some(b't'), rest) if rest != Some(b'h') => (ShorthandShaBeforeTa, 1),
         (b'A', _, _) => (Accent('ঁ'), 1),
         (b'k', Some(b'k'), Some(b'h')) => (Joint('ক', 'ষ'), 3),
         (b'k', Some(b'x'), _) => (Joint('ক', 'ষ'), 2),
@@ -455,6 +474,12 @@ impl Writer<'_> {
                 self.write_cluster(first, last);
             }
             Unit::InitialYa => self.write_cluster('অ', 'য'),
+            Unit::ShorthandShaBeforeTa => {
+                // Both S and sh write শ, but the desktop's sht spellout
+                // joins the following ত; St leaves it independent.
+                self.stem('শ');
+                self.tail = Tail::Accent;
+            }
             Unit::Ra => self.annex('র'),
             Unit::Ya { hard } => {
                 if hard
@@ -498,6 +523,7 @@ impl Writer<'_> {
                         Unit::Stem(_)
                             | Unit::Joint(_, _)
                             | Unit::SeparateJoint { .. }
+                            | Unit::ShorthandShaBeforeTa
                             | Unit::Ya { .. }
                             | Unit::X
                     );

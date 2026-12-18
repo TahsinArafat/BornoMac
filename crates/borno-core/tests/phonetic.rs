@@ -45,7 +45,7 @@ fn authored_borno_corpus_matches_batch_and_keystream() {
         }
         count += 1;
     }
-    assert!(count >= 190, "corpus coverage unexpectedly shrank");
+    assert!(count >= 269, "corpus coverage unexpectedly shrank");
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 

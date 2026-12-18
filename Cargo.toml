@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/borno-core", "crates/borno-ffi"]
+members = ["crates/borno-core", "crates/borno-ffi", "crates/borno-lexicon"]
 resolver = "2"
 
 [workspace.package]

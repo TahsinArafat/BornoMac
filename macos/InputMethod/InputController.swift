@@ -18,7 +18,7 @@ final class BornoInputController: IMKInputController {
 
         var maxCurrentWidth: Int { max(Int(latest & 0xFFFF), Int(latest >> 16)) }
 
-        mutating func record(_ text: String) -> Int {
+        static func widths(_ text: String) -> (exact: Int, decomposed: Int) {
             // Only Bengali output, ASCII literals and explicit joiners are
             // kept in a draft. The five Bengali scalars below are the only
             // Bengali canonical decompositions that expand UTF-16 length.
@@ -31,7 +31,13 @@ final class BornoInputController: IMKInputController {
                 default: break
                 }
             }
-            if let exact = UInt16(exactly: width), let decomposed = UInt16(exactly: width + extra), width > 0 {
+            return (width, width + extra)
+        }
+
+        mutating func record(_ text: String) -> Int {
+            let width = Self.widths(text)
+            if let exact = UInt16(exactly: width.exact),
+               let decomposed = UInt16(exactly: width.decomposed), exact > 0 {
                 let packed = UInt32(exact) | (UInt32(decomposed) << 16)
                 if latest != packed {
                     latest = packed
@@ -39,7 +45,7 @@ final class BornoInputController: IMKInputController {
                     head = (head + 1) & 15
                 }
             }
-            return width
+            return width.exact
         }
 
         mutating func acknowledge(_ width: Int) { observed = width }
@@ -65,6 +71,20 @@ final class BornoInputController: IMKInputController {
         var provisionalUpdates = 0
     }
 
+    private struct RetiredMark {
+        let anchor: Int
+        let oldWidths: MarkHistory
+        let nextStart: Int
+        let decomposedNextStart: Int
+        // A short hand-off only: a new/missing report or different selection
+        // invalidates the evidence immediately, and focus changes clear it.
+        var readsLeft = 4
+
+        func beginsAt(_ position: Int) -> Bool {
+            position == nextStart || position == decomposedNextStart
+        }
+    }
+
     private enum State { case awaitingClient, active, suspended, closed }
     private enum MarkReport { case none, unavailable, range(NSRange) }
 
@@ -74,6 +94,7 @@ final class BornoInputController: IMKInputController {
     private var clientObject: AnyObject?
     private var bridge = BornoBridge()
     private var draft: Draft?
+    private var retiredMark: RetiredMark?
     private var epoch: UInt64 = 0
     private var inHostTransaction = false
 
@@ -178,11 +199,12 @@ final class BornoInputController: IMKInputController {
         // Query only BEFORE a text mutation. IMK can queue a mark update
         // until we return from handle(_:client:). Reading it back in this
         // same callback originally stranded the first mark and lost the word.
-        let reported = Self.report(client.markedRange())
+        let rawReport = Self.report(client.markedRange())
         guard isOwner(object, epoch: expectedEpoch) else { return false }
         let rawSelection = client.selectedRange()
         guard isOwner(object, epoch: expectedEpoch) else { return false }
         let selection = Self.valid(rawSelection) ? rawSelection : nil
+        let reported = resolveRetiredReport(rawReport, selection: selection)
 
         var before = draft
         if var prior = before {
@@ -205,6 +227,7 @@ final class BornoInputController: IMKInputController {
         guard let edit = bridge.step(key) else {
             self.bridge = nil
             draft = nil
+            retiredMark = nil
             return false
         }
         let anchor = before?.anchor ?? selection?.location
@@ -231,6 +254,7 @@ final class BornoInputController: IMKInputController {
                     invalidateComposition()
                     return false
                 }
+                rememberRetiredMark(before, committed: "")
                 draft = edit.pending ? Draft(anchor: anchor) : nil
                 client.setMarkedText("" as NSString, selectionRange: NSRange(location: 0, length: 0),
                                      replacementRange: Self.currentMarkOrCaret)
@@ -240,6 +264,7 @@ final class BornoInputController: IMKInputController {
         case BORNO_EDIT_INSERT:
             guard !edit.text.isEmpty else { invalidateComposition(); return false }
             // Reset before invoking the client in case it asks for another commit.
+            rememberRetiredMark(before, committed: edit.text)
             draft = nil
             client.insertText(edit.text as NSString, replacementRange: Self.currentMarkOrCaret)
         default:
@@ -247,6 +272,49 @@ final class BornoInputController: IMKInputController {
             return false
         }
         return edit.consumed
+    }
+
+    private func rememberRetiredMark(_ previous: Draft?, committed: String) {
+        guard let previous, !previous.text.isEmpty, let anchor = previous.anchor else {
+            retiredMark = nil
+            return
+        }
+        let widths = MarkHistory.widths(committed)
+        guard anchor <= Int.max - widths.decomposed else {
+            retiredMark = nil
+            return
+        }
+        retiredMark = RetiredMark(anchor: anchor, oldWidths: previous.history,
+                                  nextStart: anchor + widths.exact,
+                                  decomposedNextStart: anchor + widths.decomposed)
+    }
+
+    private func resolveRetiredReport(_ report: MarkReport, selection: NSRange?) -> MarkReport {
+        guard var old = retiredMark else { return report }
+        guard old.readsLeft > 0, case .range(let span) = report,
+              span.location == old.anchor, old.oldWidths.knows(span.length),
+              let selection, selection.length == 0 else {
+            retiredMark = nil
+            return report
+        }
+        let atNextStart = old.beginsAt(selection.location)
+        let inNextDraft: Bool
+        if let draft, let start = draft.anchor, old.beginsAt(start) {
+            inNextDraft = Self.consistentCaret(selection, anchor: start,
+                                               width: draft.history.maxCurrentWidth, history: draft.history)
+        } else {
+            inNextDraft = false
+        }
+        guard atNextStart || inNextDraft else {
+            retiredMark = nil
+            return report
+        }
+        old.readsLeft -= 1
+        retiredMark = old.readsLeft == 0 ? nil : old
+        // The exact old mark was retired by our own insert/clear in this
+        // active session. Treat this stale report as unavailable geometry.
+        // The native host still controls the actual replacement range.
+        return .unavailable
     }
 
     private static func stillOwned(
@@ -321,6 +389,7 @@ final class BornoInputController: IMKInputController {
 
     private func invalidateComposition() {
         draft = nil
+        retiredMark = nil
         if let bridge, bridge.step(.reset) == nil { self.bridge = nil }
     }
 

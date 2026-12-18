@@ -15,9 +15,12 @@ private final class Client: NSObject, IMKTextInput {
     private var markBeforeHostReturn: NSRange?
     var reportLag = 0
     var decomposeMarks = false
+    var decomposeCommits = false
     var forcedMarkRange: NSRange?
     var forcedSelectionRange: NSRange?
     var selectionLag = 0
+    var retirementLag = 0
+    private var retiredReport: (range: NSRange, reads: Int)?
     private var markFrames: [NSRange] = []
     private var selectionFrames: [NSRange] = []
     var unicode = true
@@ -40,6 +43,7 @@ private final class Client: NSObject, IMKTextInput {
         onSetMark?()
         if deferMarkReport { markBeforeHostReturn = view.markedRange() }
         if !refuseMark, let string {
+            if (string as? String)?.isEmpty == true { cacheRetiredReport() }
             if decomposeMarks, let original = string as? String {
                 let decomposed = original.decomposedStringWithCanonicalMapping
                 let caret = NSRange(location: decomposed.utf16.count, length: 0)
@@ -61,9 +65,14 @@ private final class Client: NSObject, IMKTextInput {
         }
     }
     func insertText(_ string: Any!, replacementRange: NSRange) {
+        cacheRetiredReport()
         inserts += 1
         didInsert?()
-        if let string { view.insertText(string, replacementRange: replacementRange) }
+        if decomposeCommits, let text = string as? String {
+            view.insertText(text.decomposedStringWithCanonicalMapping as NSString, replacementRange: replacementRange)
+        } else if let string {
+            view.insertText(string, replacementRange: replacementRange)
+        }
         markFrames.removeAll(keepingCapacity: true)
         selectionFrames.removeAll(keepingCapacity: true)
     }
@@ -84,6 +93,11 @@ private final class Client: NSObject, IMKTextInput {
             return NSRange(location: NSNotFound, length: NSNotFound)
         }
         if let forcedMarkRange { return forcedMarkRange }
+        if var cached = retiredReport, cached.reads > 0 {
+            cached.reads -= 1
+            retiredReport = cached
+            return cached.range
+        }
         if let markBeforeHostReturn { return markBeforeHostReturn }
         if reportLag > 0 && markFrames.count > reportLag && view.hasMarkedText() {
             return markFrames[markFrames.count - 1 - reportLag]
@@ -91,6 +105,12 @@ private final class Client: NSObject, IMKTextInput {
         return view.markedRange()
     }
     func finishEvent() { markBeforeHostReturn = nil }
+
+    private func cacheRetiredReport() {
+        if retirementLag > 0 && view.hasMarkedText() {
+            retiredReport = (view.markedRange(), retirementLag)
+        }
+    }
     func attributedSubstring(from range: NSRange) -> NSAttributedString! {
         fatalError("The IME must not read the host's document text.")
     }
@@ -185,6 +205,32 @@ do {
     rig.client.reportLag = 0
     check(rig.key(" ", code: UInt16(kVK_Space)), "a word with lagging geometry still commits")
     check(rig.client.view.string == "🧪আমার Z", "host receives the entire word once")
+}
+
+do {
+    let rig = Rig("retired mark after space and Escape", prefix: "🧪", suffix: "Z")
+    rig.client.retirementLag = 3
+    rig.type("ami")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "first word commits before its old range is discarded")
+    check(rig.key("b", code: UInt16(kVK_ANSI_B)), "a retired range must not leak the next Bengali letter")
+    rig.type("angla")
+    check(rig.key(" ", code: UInt16(kVK_Space)), "a word still commits after its first marks overlapped a retired report")
+    check(rig.client.view.string == "🧪আমি বাংলা Z", "two words and separators appear exactly once")
+    rig.type("korrmo")
+    check(rig.key("\u{1B}", code: esc), "Escape removes the current mark")
+    rig.type("ma")
+    check(rig.key("\r", code: enter), "typing resumes after Escape despite stale geometry")
+    check(rig.client.view.string == "🧪আমি বাংলা মাZ", "no discarded or cross-word draft remains")
+}
+
+do {
+    let rig = Rig("stale mark at an unrelated selection", prefix: "🧪", suffix: "Z")
+    rig.client.retirementLag = 3
+    rig.type("ami")
+    check(rig.key(" "), "prior word committed")
+    rig.client.forcedSelectionRange = NSRange(location: 0, length: 2)
+    check(!rig.key("k"), "retired evidence cannot authorize a new edit at a different selection")
+    check(rig.client.view.string == "🧪আমি Z", "unrelated emoji and committed word untouched")
 }
 
 do {
@@ -461,6 +507,54 @@ do {
     }
     check(first.client.view.string == "🧪" + tails[0] + "Z", "field A survives repeated focus changes")
     check(second.client.view.string == "🧷" + tails[1] + "Y", "field B survives repeated focus changes")
+}
+
+do {
+    let rig = Rig("rapid consecutive words", prefix: "🧪", suffix: "Z")
+    rig.client.decomposeMarks = true
+    rig.client.decomposeCommits = true
+    let corpus = [("ami", "আমি"), ("bhalO", "ভালো"), ("baRi", "বাড়ি"),
+                  ("shikkharrthI", "শিক্ষার্থী"), ("vaSha", "ভাষা")]
+    var body = ""
+    for pass in 0..<96 {
+        let (raw, expected) = corpus[pass % corpus.count]
+        rig.client.retirementLag = pass % 4
+        for (idx, ch) in raw.enumerated() {
+            rig.client.reportLag = (pass + idx) % 4
+            rig.client.selectionLag = (pass ^ idx) % 4
+            let mods: NSEvent.ModifierFlags = ch.isUppercase ? [.shift] : []
+            check(rig.key(String(ch), mods: mods), "rapid word boundary does not leak a keystroke")
+            if idx % 4 == 2 {
+                check(rig.key("m", repeated: true), "repeat in a continuous draft")
+                check(rig.key("\u{7F}", code: backspace), "delete repeated key with lagging mark geometry")
+            }
+        }
+        check(rig.shown == expected, "all raw keys remain inside the intended Bengali word")
+        check(rig.key(" "), "rapid word commits exactly once")
+        body += expected + " "
+        check(rig.client.view.string == "🧪" + body + "Z", "no lost word and no letter or separator duplication")
+    }
+}
+
+do {
+    let rig = Rig("handoff cannot borrow retired geometry", prefix: "🧪", suffix: "Z")
+    rig.client.retirementLag = 4
+    rig.type("ami")
+    check(rig.key(" "), "old client committed before focus changes")
+    let new = Client("new client similar geometry", prefix: "🧪", suffix: "ABCD")
+    new.forcedMarkRange = NSRange(location: 2, length: "আমি".utf16.count)
+    new.forcedSelectionRange = NSRange(location: 2 + "আমি ".utf16.count, length: 0)
+    rig.controller.deactivateServer(rig.client)
+    rig.controller.activateServer(new)
+    check(!rig.key("b", code: UInt16(kVK_ANSI_B), sentBy: new),
+          "retired ranges do not authorize rewriting a new client's mark")
+    check(new.view.string == "🧪ABCD" && new.updates == 0, "other client was not touched")
+    new.forcedMarkRange = nil
+    new.forcedSelectionRange = nil
+    check(rig.key("b", code: UInt16(kVK_ANSI_B), sentBy: new),
+          "known clean focus can start fresh composition")
+    check(rig.client.view.string == "🧪আমি Z" && new.view.string == "🧪বABCD",
+          "independent focus has no previous draft or word")
 }
 
 print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

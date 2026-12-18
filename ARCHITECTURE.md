@@ -98,11 +98,12 @@ Each owning output starts empty, including on error. Validate UTF-8, lengths and
 
 **Candidate contract.** Synchronous raw/phonetic result is always usable; async ranking cannot replace preedit or selection automatically. Worker input and response carry `(sessionID, activationEpoch, compositionRevision, lexiconRevision, settingsRevision)`. On each key, issue the newest bounded request; cancel obsolete work cooperatively. Keep a bounded executor (start with one worker and one replaceable pending request per active controller, release slots on deactivation); never spawn a thread per key. On completion, return to the UI thread and apply only if all five IDs match, the client still owns focus and the matching mark, and no teardown/commit occurred. Results carry stable IDs within their snapshot, and the literal option stays first by default. Finalization reads the last displayed selection, never waits for ranking. Hide candidates rather than steal focus when screen geometry is invalid. VoiceOver labels and keyboard navigation are required before the panel ships.
 
-**M3 engine checkpoint:** See [offline suggestions](SUGGESTIONS.md) for the
-implemented deterministic index, developer vocabulary, background mailbox,
-and benchmark. The existing macOS adapter and C ABI do not call it yet;
-client and mark validation, presentation, and explicit selection remain UI
-work. The developer TSV is a test asset rather than the eventual public pack.
+**M3 developer checkpoint (0.3.0):** See [offline suggestions](SUGGESTIONS.md)
+for the deterministic index, mailbox, and native candidate panel. The
+additive C ABI snapshots only a matching reducer revision. Swift validates
+the owning mark before both presentation and an explicit Return. The
+bundled sample TSV is a test asset, not the eventual public pack; live
+cross-process/assistive technology testing and corpus quality remain gates.
 
 ## 6. Storage, privacy and provenance
 

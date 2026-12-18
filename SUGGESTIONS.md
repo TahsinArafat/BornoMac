@@ -1,9 +1,9 @@
-# Offline suggestions, engine milestone
+# Offline suggestions
 
-This adds a standalone Rust index, a background worker, and a developer CLI.
-It does **not** yet link suggestions into the installed keyboard, draw a
-candidate panel, or change what typing, Space, Return, or Escape does in Borno.
-The current signed app and its rollback copy are unchanged.
+Borno 0.3.0 connects the standalone Rust index to a non-activating native
+AppKit panel. It keeps the typed Bengali as the first row and only changes
+the committed word when you choose an alternate with Down and apply it with
+Return. The previous installed build is not replaced by compiling this one.
 
 ## Try it on synthetic input
 
@@ -22,7 +22,7 @@ shell. No candidate is accepted or written back automatically.
 ## Boundaries and lifecycle
 
 1. The unchanged Rust reducer produces Bengali preedit first. The eventual
-   controller must ask for candidates only after rendering a valid mark in
+   controller asks for candidates after rendering a mark in
    the active Bengali client, never for a secure field, Latin pass-through,
    a lost mark, or a finished word. Snapshot only the current ASCII-letter
    reading (up to 48 bytes) and the exact displayed Bengali word (up to 192
@@ -32,16 +32,20 @@ shell. No candidate is accepted or written back automatically.
    snapshot and one consumable result; the worker may hold one in-flight query.
    Caller methods do not wait for the worker or a mailbox lock. If the slot
    is busy, a new attempt still invalidates the older result; callers can
-   retry the newest snapshot later or leave the typed text alone. The worker
-   parks when idle and the seed index is loaded on its thread.
+   retry the newest snapshot later or leave the typed text alone. Swift
+   schedules one short main-loop debounce and polls only an active query
+   for a bounded time. The worker parks when idle and loads the seed itself.
+   Native eligibility and geometry are rechecked before showing a result.
 3. Results include the original *(session, activation, composition, lexicon,
    settings)* identity. The mailbox serial rejects superseded work even when
    submitted IDs coincide. At presentation, a controller must additionally
    check the identity again and confirm that the same native client and mark
-   still own focus. Invalidate on edits, commit, Escape, focus loss, mode/setting
-   change, or teardown. Any later explicit selection must be checked separately
-   against the still-visible candidate and revision. That native UI and
-   selection path are **not** implemented in this milestone.
+   still own focus. Edits, commit, Escape, focus loss, and teardown invalidate
+   pending answers. An explicit choice comes only from a displayed snapshot and
+   must match the same observed mark again at Return. Space, plain Return, a
+   shortcut, and a host finalization still use the original spelling. The
+   panel does not take keyboard focus or consume clicks. VoiceOver has
+   accessible text and navigation announcements, but has not been tested live.
 4. The worker has no input event, app/field accessor, commit function, settings
    store, clipboard, disk or network access. It never writes or learns.
    Snapshots and results are bounded and short-lived in memory; they are not
@@ -67,7 +71,7 @@ development vocabulary: 197 independently selected reading rows covering
 for examples, **not** corpus frequencies. No entries or rankings were
 extracted from BornoTSF, Kiebord, Lekho, Bongo, iAvro, another dictionary, or
 user data. No external code, dependency, or network access was added.
-The standalone CLI embeds this TSV; the shipping keyboard does not.
+The 0.3.0 development app and standalone CLI embed this TSV.
 Its SHA-256 is `18e4d3fbcad565f581c38d373ea894485e18a877a853e38b0c219c353459aae3`.
 
 For a public vocabulary, approve per-file redistribution provenance and
@@ -83,7 +87,7 @@ developer TSV once there is a licensed corpus and a size/latency reason.
 cargo test --locked --offline -p borno-lexicon
 cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 cargo run --locked --offline --release -p borno-lexicon --example bench-suggestions
-make BUILD="$PWD/build/suggestions-regression" verify
+make BUILD="$PWD/build/borno-0.3.0" verify
 ```
 
 Ten tests cover ranking, case, Bengali canonical equivalences and joiners,
@@ -106,4 +110,6 @@ each; observed range 16.32–18.31 ms). The warm worker result is well within
 the 20 ms design budget **in this harness**. The detection loop yields and
 checks for the result; it is not production polling and excludes native
 field events, drawing, real dictionary quality, cold I/O, and process memory.
-No native candidate UI exists to time or visually verify yet.
+The 0.3.0 build verifies candidate behavior on synthetic clients and
+renders light/dark previews offscreen. Real cross-process panel timing and
+installation are not covered by this benchmark.

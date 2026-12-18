@@ -1,22 +1,22 @@
 # Borno
 
-**Native development build for Apple Silicon (0.2.2).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. No dictionary, external code, network, clipboard access, global key monitor, dependency download or background daemon is required.
+**Native development build for Apple Silicon (0.3.0).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. Word suggestions use a small offline sample vocabulary. No network, clipboard access, global key monitor, dependency download, or separate daemon is required.
 
 Borno's macOS controller uses the same phonetic profile as the standalone Rust CLI.
 See [CORE.md](CORE.md) for more examples and known layout differences.
-The separate [offline suggestion engine](SUGGESTIONS.md) now has a developer
-CLI; it is not linked into the current Mac app and has no panel yet.
+See [offline suggestions](SUGGESTIONS.md) for the candidate behavior,
+provenance, developer CLI, and measured engine performance.
 
 ## Build and verify
 
-**Latest verified build:** `build/releases/0.2.2/Borno.app`.
-**Rollback build:** `build/releases/0.2.1/Borno.app` (Git tag `v0.2.1`).
+**Latest verified build:** `build/releases/0.3.0/Borno.app` (also `build/latest/Borno.app`).
+**Rollback build:** `build/releases/0.2.2/Borno.app` (Git tag `v0.2.2`).
 The installed source is not updated by building.
 
 On an Apple Silicon Mac with Xcode Command Line Tools and stable Rust (1.85 or newer):
 
 ```sh
-make BUILD="$PWD/build/borno-0.2.2" verify
+make BUILD="$PWD/build/borno-0.3.0" verify
 ```
 
 The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The build reports the architecture, links against Apple frameworks, ad-hoc signs the development app and verifies the signature. It installs nothing. The command places the compiled app under the selected build directory. The current minimum deployment target is 13.0, not a compatibility claim for that untested macOS version. Intermediate outputs stay in `build/`.
@@ -43,10 +43,25 @@ The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The 
 
 The keyboard has contextual vowels, common conjuncts, reph, explicit hasanta
 and joiners, and Bengali digits and punctuation. It is not a claim of full
-Borno/Avro parity and has no dictionary or suggestions. Nonempty selections
+Borno/Avro parity. Nonempty selections
 at the start of a composition are left to the host. The keyboard bypasses
 composition when macOS reports Secure Event Input; that public signal can
 apply beyond the current field.
+
+## Try the word suggestions
+
+In a blank TextEdit document, type `bhalo` and pause. **ভাল** is what you
+typed; **ভালো** should appear as the first alternate. Press **Down**, then
+**Return** to apply the highlighted alternate. Ordinary **Return** and
+**Space** still commit the typed spelling. **Escape** first closes an active
+candidate selection without changing the draft; press it again to cancel
+the draft. Tab, Left/Right and shortcuts are not repurposed. On hosts that
+cannot verify the mark or its caret geometry, Borno simply keeps typing
+without showing a panel.
+
+The app and input-source artwork use Bengali **ব** (U+09AC), the letter
+mapped by `b` in the [official Borno layout](https://borno.codepotro.com/docs/guide/layout-borno.html).
+The icon is newly composed from that letter, not a copy of Codepotro artwork.
 
 ## Install in a test account
 
@@ -55,7 +70,8 @@ apply beyond the current field.
    signing, or launching the bundle on its own does not enable it.
 2. In **System Settings → Keyboard → Text Input → Edit**, add **Borno**
    under Bengali and choose it from the input menu. If it is not listed after
-   copying, save your work, sign out of macOS and back in, then retry.
+   copying, or you still see the previous build after swapping it, save your
+   work, sign out of macOS and back in, then retry.
    [Apple DTS confirms this discovery limitation for new input sources](https://developer.apple.com/forums/thread/775526).
 3. In a new blank TextEdit document type the synthetic examples above. Test
    two separate documents or fields, then select ABC and confirm typing
@@ -79,8 +95,10 @@ histories of exact UTF-16 widths at the same client and anchor. It allows a
 just-retired mark report only with a matching next caret, and refuses
 unrelated ranges or selections. The fixture uses actual AppKit text views
 and synthetic IMK clients, not your keystrokes. The isolated server smoke
-does not register a system input source. Cross-process TextEdit, browser,
-and VS Code checks for this build are still outstanding. The local bundle is
+does not register a system input source. The native fixture verifies both
+candidate commit paths and offscreen light and dark renders. A real
+installation, the input-menu icon at runtime, VoiceOver, and cross-process
+TextEdit/browser/VS Code checks for 0.3.0 are still outstanding. The local bundle is
 ad-hoc signed and is not a notarized release.
 
 See [the architecture](ARCHITECTURE.md) for later milestones, privacy, benchmarks, and reference provenance. This milestone uses independently written code and shared spelling examples as behavior checks. None of the reference projects' code, rules tables, binaries, images or dictionaries is bundled.

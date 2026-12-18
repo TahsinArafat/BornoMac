@@ -116,6 +116,7 @@ final class BornoInputController: IMKInputController {
     // calls still keep their original reentrancy guard.
     private var readingCandidateGeometry = false
     private let candidates = BornoCandidateService.shared
+    private let trace = BornoDiagnostics.shared
     private lazy var candidateSession = candidates.allocateSession()
 
     // A conservative fallback when macOS reports Secure Event Input. The
@@ -133,14 +134,48 @@ final class BornoInputController: IMKInputController {
         if Thread.isMainThread { candidates.dismissIfOrphaned() }
     }
 
+    override func menu() -> NSMenu! {
+        let menu = NSMenu(title: "Borno")
+        menu.autoenablesItems = false
+        func item(_ text: String, action: Selector, enabled: Bool = true) {
+            let entry = NSMenuItem(title: text, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.isEnabled = enabled
+            menu.addItem(entry)
+        }
+        item("Start 45-Second Test Diagnostics", action: #selector(startTestDiagnostics(_:)),
+             enabled: !trace.recording)
+        item(trace.recording ? "Stop and View Test Diagnostics…" : "View Test Diagnostics…",
+             action: #selector(viewTestDiagnostics(_:)), enabled: trace.hasReport)
+        item("Clear Test Diagnostics", action: #selector(clearTestDiagnostics(_:)), enabled: trace.hasReport)
+        return menu
+    }
+
+    // IMK can pass a command dictionary here. Do not inspect it.
+    @objc private func startTestDiagnostics(_ sender: Any?) {
+        guard Thread.isMainThread, !secureInput() else { return }
+        trace.start(bindingActive: state == .active)
+    }
+
+    @objc private func viewTestDiagnostics(_ sender: Any?) {
+        if Thread.isMainThread { trace.showReport() }
+    }
+
+    @objc private func clearTestDiagnostics(_ sender: Any?) {
+        if Thread.isMainThread { trace.clear() }
+    }
+
     override func activateServer(_ sender: Any!) {
         guard Thread.isMainThread, state != .closed else { return }
+        if secureInput() { trace.stop(.captureStoppedSecure) }
+        trace.record(.activationCalled)
         let requested = host(from: sender)?.object
         // Sender-less activations can still bind a different current client.
         // An unbound explicit activation may wait for IMK to confirm the
         // first event's target, but a suspended callback cannot self-activate.
         guard let object = requested ?? frameworkBoundClient() else {
             if state == .suspended { state = .awaitingConfirmedBinding }
+            trace.record(.bindingPending)
             return
         }
         if state == .active, clientObject === object { return }
@@ -157,6 +192,7 @@ final class BornoInputController: IMKInputController {
         clientObject = object
         state = .active
         retiredMark = ownRetiredMark
+        trace.record(.bindingConfirmed)
     }
 
     private func frameworkBoundClient() -> AnyObject? {
@@ -171,6 +207,8 @@ final class BornoInputController: IMKInputController {
               let host = host(from: sender) ?? host(from: frameworkBoundClient()),
               isOwner(host.object, epoch: epoch) else { return }
         let endingEpoch = epoch
+        if secureInput() { trace.stop(.captureStoppedSecure) }
+        trace.record(.deactivated)
         candidates.dismiss(for: self)
         if !inHostTransaction {
             _ = transact(.finalize, client: host.client, object: host.object)
@@ -213,6 +251,8 @@ final class BornoInputController: IMKInputController {
     override func commitComposition(_ sender: Any!) {
         guard Thread.isMainThread, let host = host(from: sender),
               isOwner(host.object, epoch: epoch) else { return }
+        if secureInput() { trace.stop(.captureStoppedSecure) }
+        trace.record(.hostCommit)
         candidates.dismiss(for: self)
         _ = transact(.finalize, client: host.client, object: host.object)
     }
@@ -231,8 +271,19 @@ final class BornoInputController: IMKInputController {
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        guard Thread.isMainThread, let event, event.type == .keyDown,
-              !inHostTransaction, let host = host(from: sender) else { return false }
+        guard Thread.isMainThread, let event, event.type == .keyDown else { return false }
+        if secureInput() {
+            trace.stop(.captureStoppedSecure)
+            if !inHostTransaction, let host = host(from: sender), isOwner(host.object, epoch: epoch) {
+                invalidateComposition()
+            }
+            return false
+        }
+        trace.record(.keyDelivered)
+        var consumed = false
+        defer { trace.record(consumed ? .keyConsumed : .keyPassed) }
+        guard !inHostTransaction else { trace.record(.editReentrant); return false }
+        guard let host = host(from: sender) else { trace.record(.noCurrentClient); return false }
         // A first event may precede explicit activation; a late event after
         // deactivation never implicitly opens a new session.
         if state == .awaitingClient {
@@ -240,11 +291,12 @@ final class BornoInputController: IMKInputController {
         } else if state == .awaitingConfirmedBinding || (state == .active && clientObject !== host.object) {
             // Accept only the exact new endpoint already bound by IMK, never
             // a sender claiming the same bundle ID, field name, or geometry.
-            guard frameworkBoundClient() === host.object else { return false }
+            guard frameworkBoundClient() === host.object else { trace.record(.wrongBinding); return false }
             activateServer(sender)
         }
-        guard isOwner(host.object, epoch: epoch) else { return false }
+        guard isOwner(host.object, epoch: epoch) else { trace.record(.wrongBinding); return false }
         if secureInput() {
+            trace.stop(.captureStoppedSecure)
             invalidateComposition()
             return false
         }
@@ -257,19 +309,24 @@ final class BornoInputController: IMKInputController {
                 let direction = event.keyCode == UInt16(kVK_DownArrow) ? 1 : -1
                 if let geometry = candidateAnchor(for: shown), geometry.alternatesAllowed,
                    isOwner(host.object, epoch: shown.activation),
-                   candidates.move(for: self, delta: direction, at: geometry.rect) { return true }
+                   candidates.move(for: self, delta: direction, at: geometry.rect) {
+                    consumed = true
+                    return true
+                }
             case UInt16(kVK_Escape):
                 if candidates.selected(for: self) != nil {
                     // First Escape exits deliberate candidate browsing. The
                     // word remains under composition. Another Escape cancels it.
                     candidates.dismiss(for: self)
+                    consumed = true
                     return true
                 }
             case UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter):
                 if case .enter = key, let choice = candidates.selected(for: self) {
                     candidates.dismiss(for: self)
-                    return transact(key, client: host.client, object: host.object,
-                                    securedAtEntry: true, candidate: choice)
+                    consumed = transact(key, client: host.client, object: host.object,
+                                        securedAtEntry: true, candidate: choice)
+                    return consumed
                 }
             default: break
             }
@@ -279,17 +336,19 @@ final class BornoInputController: IMKInputController {
         case .text, .backspace:
             candidates.beginEdit(for: self)
             defer { candidates.endEdit(for: self) }
-            return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+            consumed = transact(key, client: host.client, object: host.object, securedAtEntry: true)
         default:
             candidates.dismiss(for: self)
-            return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+            consumed = transact(key, client: host.client, object: host.object, securedAtEntry: true)
         }
+        return consumed
     }
 
     /// The optional worker sees the Rust snapshot, never a host object or any
     /// value read from the document. English/mixed drafts are not previews.
     func candidateSource(for stamp: BornoCandidateStamp) -> BornoCandidateInput? {
-        guard !inHostTransaction, !secureInput(), state == .active, clientObject != nil,
+        if secureInput() { trace.stop(.captureStoppedSecure); return nil }
+        guard !inHostTransaction, state == .active, clientObject != nil,
               candidateSession == stamp.session, epoch == stamp.activation, let bridge,
               let draft, draft.revision == stamp.composition, Self.canPreview(draft.text)
         else { return nil }
@@ -323,19 +382,22 @@ final class BornoInputController: IMKInputController {
         let rawSelection = host.client.selectedRange()
         guard current() else { return nil }
         let selection = Self.valid(rawSelection) ? rawSelection : nil
-        guard selection?.length == 0 || rawSelection.location == NSNotFound else { return nil }
+        guard selection != nil || rawSelection.location == NSNotFound else { return nil }
 
         let verifiedSpan: NSRange?
         switch report {
         case .range(let span):
-            guard Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
+            // Some AppKit clients select their whole unfinished word. Only
+            // that exact, independently owned marked span may count.
+            guard Self.candidateSelection(selection, equalsOrWithin: span),
+                  Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
             else { return nil }
             draft?.history.acknowledge(span.length)
             verifiedSpan = span
         case .unavailable:
             // A native current caret at our known endpoint can anchor a
             // literal-only preview, but cannot authorize an alternate edit.
-            guard let selection, let start = prior.anchor, selection.location >= start,
+            guard let selection, selection.length == 0, let start = prior.anchor, selection.location >= start,
                   selection.location == start || prior.history.knows(selection.location - start)
             else { return nil }
             verifiedSpan = nil
@@ -343,7 +405,7 @@ final class BornoInputController: IMKInputController {
             // Some bridges initially answer "no mark" even though their
             // caret already moved to the exact endpoint we just rendered.
             // Preview only while that mark has never been acknowledged.
-            guard prior.history.observed == 0, let selection, let start = prior.anchor,
+            guard prior.history.observed == 0, let selection, selection.length == 0, let start = prior.anchor,
                   selection.location > start, prior.history.knows(selection.location - start) else { return nil }
             verifiedSpan = nil
         }
@@ -369,6 +431,11 @@ final class BornoInputController: IMKInputController {
         _ = host.client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
         guard current(), Self.usableCaret(line) else { return nil }
         return BornoCandidateGeometry(rect: line.standardized, alternatesAllowed: verifiedSpan != nil)
+    }
+
+    private static func candidateSelection(_ selection: NSRange?, equalsOrWithin owned: NSRange) -> Bool {
+        guard let selection else { return true } // still requires independent mark ownership
+        return selection.length == 0 || selection == owned
     }
 
     private static func usableCaret(_ rect: NSRect) -> Bool {
@@ -417,9 +484,9 @@ final class BornoInputController: IMKInputController {
         // until we return from handle(_:client:). Reading it back in this
         // same callback originally stranded the first mark and lost the word.
         let rawReport = Self.report(client.markedRange())
-        guard isOwner(object, epoch: expectedEpoch) else { return false }
+        guard isOwner(object, epoch: expectedEpoch) else { trace.record(.clientChanged); return false }
         let rawSelection = client.selectedRange()
-        guard isOwner(object, epoch: expectedEpoch) else { return false }
+        guard isOwner(object, epoch: expectedEpoch) else { trace.record(.clientChanged); return false }
         let selection = Self.valid(rawSelection) ? rawSelection : nil
         let reported = resolveRetiredReport(rawReport, selection: selection)
 
@@ -436,17 +503,23 @@ final class BornoInputController: IMKInputController {
             // If the host removed our old mark, a valid incoming letter can
             // begin a fresh word instead of leaking out as raw Latin.
             guard canStart else { return false }
-            if case .range = reported { return false } // never take someone else's mark
+            if case .range = reported { trace.record(.foreignMark); return false }
             if let selection, selection.length > 0 {
                 // Normal typing replaces a selected range when the host
                 // confirms there is no mark; don't guess if it's unknown.
-                guard case .none = reported else { return false }
+                guard case .none = reported else { trace.record(.unknownSelection); return false }
             }
-            guard client.supportsUnicode(), isOwner(object, epoch: expectedEpoch) else { return false }
+            guard client.supportsUnicode() else { trace.record(.unsupportedHost); return false }
+            guard isOwner(object, epoch: expectedEpoch) else { trace.record(.clientChanged); return false }
         }
 
-        guard !secureInput() else { invalidateComposition(); return false }
+        guard !secureInput() else {
+            trace.stop(.captureStoppedSecure)
+            invalidateComposition()
+            return false
+        }
         guard let edit = bridge.step(key) else {
+            trace.record(.reducerFailure)
             self.bridge = nil
             draft = nil
             retiredMark = nil
@@ -467,6 +540,7 @@ final class BornoInputController: IMKInputController {
             next.text = edit.text
             next.revision = edit.revision
             draft = next
+            trace.record(.composing)
             client.setMarkedText(edit.text as NSString, selectionRange: NSRange(location: units, length: 0),
                                  replacementRange: Self.currentMarkOrCaret)
             // Never query geometry or run a lookup inside this host callback.
@@ -487,6 +561,7 @@ final class BornoInputController: IMKInputController {
                 }
                 rememberRetiredMark(before, committed: "")
                 draft = edit.pending ? Draft(anchor: anchor) : nil
+                trace.record(.compositionCleared)
                 client.setMarkedText("" as NSString, selectionRange: NSRange(location: 0, length: 0),
                                      replacementRange: Self.currentMarkOrCaret)
             } else {
@@ -499,11 +574,14 @@ final class BornoInputController: IMKInputController {
             if let candidate, candidate.stamp.session == candidateSession,
                candidate.stamp.activation == expectedEpoch,
                candidate.stamp.composition == before?.revision, case .enter = key,
-               case .range = reported,
-               selection?.length == 0 || rawSelection.location == NSNotFound {
+               case .range(let owned) = reported,
+               selection != nil || rawSelection.location == NSNotFound,
+               Self.candidateSelection(selection, equalsOrWithin: owned) {
                 finalText = candidate.text
+                trace.record(.alternateCommit)
             } else {
                 finalText = edit.text
+                trace.record(.literalCommit)
             }
             rememberRetiredMark(before, committed: finalText)
             draft = nil

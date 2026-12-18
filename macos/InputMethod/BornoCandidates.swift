@@ -42,6 +42,7 @@ struct BornoCandidateChoice {
 final class BornoCandidateService: NSObject {
     static let shared = BornoCandidateService()
 
+    private let trace = BornoDiagnostics.shared
     private var worker: OpaquePointer?
     private var triedWorker = false
     private weak var owner: BornoInputController?
@@ -103,6 +104,7 @@ final class BornoCandidateService: NSObject {
         owner = controller
         stamp = snapshot
         if let previousCaret, !show([literal], at: previousCaret) { hideVisible() }
+        trace.record(.candidateScheduled)
         arm(.preview(0), after: 0.004)
     }
 
@@ -169,6 +171,7 @@ final class BornoCandidateService: NSObject {
     }
 
     private func hideVisible() {
+        if !words.isEmpty { trace.record(.candidateHidden) }
         words = []
         caret = nil
         highlight = 0
@@ -201,7 +204,7 @@ final class BornoCandidateService: NSObject {
             guard let geometry else {
                 hideVisible()
                 if Self.caretRetry.indices.contains(step) { arm(.preview(step + 1), after: Self.caretRetry[step]) }
-                else { clear() }
+                else { trace.record(.candidateUnpositioned); clear() }
                 return
             }
             if words.isEmpty || caret != geometry.rect {
@@ -215,18 +218,18 @@ final class BornoCandidateService: NSObject {
         case .submit(let retries):
             // No key-handler wait. Typed preview above does not depend on
             // worker allocation, supported query vocabulary, or a ready index.
-            guard let worker = prepareWorker() else { return }
+            guard let worker = prepareWorker() else { trace.record(.candidateWorkerUnavailable); return }
             switch input.bridge.submitCandidates(to: worker, stamp: stamp) {
             case BORNO_OK: arm(.receive(9), after: 0.006)
             case BORNO_CANDIDATE_BUSY where retries > 0: arm(.submit(retries - 1), after: 0.006)
-            default: break
+            default: trace.record(.candidateWorkerUnavailable)
             }
 
         case .receive(let retries):
             guard let worker else { return }
             guard let result = borno_candidates_take(worker) else {
                 if retries > 0 { arm(.receive(retries - 1), after: 0.008) }
-                else { borno_candidates_invalidate(worker) }
+                else { trace.record(.candidateTimeout); borno_candidates_invalidate(worker) }
                 return
             }
             defer { borno_candidates_release(result) }
@@ -258,7 +261,8 @@ final class BornoCandidateService: NSObject {
         guard self.owner === owner, self.stamp == stamp else { return }
         guard let geometry else {
             hideVisible()
-            if retries > 0 { arm(.promote(options, retries - 1), after: 0.009) } else { clear() }
+            if retries > 0 { arm(.promote(options, retries - 1), after: 0.009) }
+            else { trace.record(.candidateUnpositioned); clear() }
             return
         }
         if geometry.alternatesAllowed && show(options, at: geometry.rect) { return }
@@ -276,7 +280,9 @@ final class BornoCandidateService: NSObject {
         words = next
         caret = rect
         highlight = 0
-        return paint()
+        guard paint() else { trace.record(.candidateWindowRejected); return false }
+        trace.record(next.count == 1 ? .candidateLiteral : .candidateRanked)
+        return true
     }
 
     private func paint() -> Bool {

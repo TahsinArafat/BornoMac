@@ -26,6 +26,7 @@ do {
         guard let server = IMKServer(name: service, bundleIdentifier: identifier) else {
             throw StartupError.server
         }
+        BornoDiagnostics.shared.listenerReady()
         withExtendedLifetime(server) {
             if smoke {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))

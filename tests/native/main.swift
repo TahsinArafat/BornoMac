@@ -739,6 +739,28 @@ do {
 }
 
 do {
+    let rig = Rig("whole selected owned preedit", prefix: "🧪", suffix: "Z")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bhalo")
+    rig.client.forcedSelectionRange = rig.client.view.markedRange()
+    check(pendingOptions(rig)?.0.dropFirst().first == "ভালো", "the exact selected preedit still has alternatives")
+    check(rig.key("\u{F701}", code: down) && rig.key("\r", code: enter),
+          "a full selected preedit allows explicit Down plus Return")
+    check(rig.client.view.string == "🧪ভালোZ" && rig.client.inserts == 1,
+          "explicit selection replaces only the verified mark")
+
+    let partial = Rig("partial or outside selections do not authorize alternates", prefix: "🧪", suffix: "Z")
+    partial.client.candidateRect = syntheticCaret
+    partial.type("bhalo")
+    partial.client.forcedSelectionRange = NSRange(location: 3, length: 1)
+    check(pendingOptions(partial, atLeast: 1, timeout: 0.30) == nil,
+          "a partial selection cannot masquerade as the selected preedit")
+    partial.client.forcedSelectionRange = NSRange(location: 0, length: 5)
+    check(!partial.key("\u{F701}", code: down) && partial.client.inserts == 0,
+          "a selection extends outside the mark, so nothing is overwritten")
+}
+
+do {
     let rig = Rig("replace ordinary selection", prefix: "🧪", suffix: "replaceZ")
     rig.client.view.setSelectedRange(NSRange(location: 2, length: 7))
     rig.type("ami")
@@ -961,6 +983,59 @@ do {
         }
         print("PASS offscreen AppKit panel previews: light and dark")
     }
+}
+
+do {
+    var clock: TimeInterval = 8_000
+    var clockReads = 0
+    let audit = BornoDiagnostics(clock: { clockReads += 1; return clock }, usesTimers: false)
+    audit.listenerReady()
+    audit.record(.keyDelivered)
+    check(!audit.recording && audit.report() == nil && clockReads == 0,
+          "default-off diagnostics don't even sample a clock for delivered events")
+    audit.start(bindingActive: false)
+    clock += 0.145
+    audit.record(.keyDelivered)
+    let header = audit.report()
+    check(header?.contains("0 ms  listener-ready") == true
+          && header?.contains("100 ms  key-delivered") == true, "only coarse relative time is reported")
+    for _ in 0..<600 { audit.record(.keyPassed) }
+    check(!audit.recording && audit.report()?.split(separator: "\n").count == 256
+          && audit.report()?.hasSuffix("capture-limit") == true, "diagnostics have a fixed memory/entry bound")
+    audit.start(bindingActive: true)
+    clock += 45.25
+    audit.record(.keyDelivered)
+    check(!audit.recording && audit.report()?.hasSuffix("capture-expired") == true,
+          "deadline prevents further delivered-event recording")
+    clock += 135
+    check(audit.report() == nil, "completed diagnostics are cleared after the retention window")
+}
+
+do {
+    let audit = BornoDiagnostics.shared
+    audit.clear()
+    let rig = Rig("fixture label not written into diagnostics", prefix: "SyntheticPrefix")
+    rig.client.candidateRect = syntheticCaret
+    let commands = rig.controller.menu()!
+    check(commands.items[0].isEnabled && !commands.items[1].isEnabled, "input menu starts off by default")
+    let invoked = NSApplication.shared.sendAction(commands.items[0].action!, to: rig.controller, from: nil)
+    check(invoked && audit.recording, "the actual input-menu selector opts into diagnostics")
+    rig.type("bhalo")
+    check(pendingOptions(rig) != nil, "candidate lifecycle passes through the audited controller")
+    let normal = audit.report() ?? ""
+    check(normal.contains("key-delivered") && normal.contains("key-consumed") && normal.contains("alternates-ready"),
+          "only the fixed event/disposition labels describe the trace")
+    check(!normal.contains("bhalo") && !normal.contains("ভাল") && !normal.contains("SyntheticPrefix")
+          && !normal.contains(rig.client.id), "no typed text, transliteration, document content, or client name in trace")
+    let priorDeliveries = normal.components(separatedBy: "key-delivered").count
+    rig.controller.secureInput = { true }
+    check(!rig.key("a") && !rig.key("m"), "secure input is untouched")
+    let after = audit.report() ?? ""
+    check(!audit.recording && after.hasSuffix("capture-stopped-secure-input")
+          && after.components(separatedBy: "key-delivered").count == priorDeliveries,
+          "secure fields end capture entirely, before recording any delivered events")
+    audit.clear()
+    check(audit.report() == nil, "clear removes the report from memory")
 }
 
 print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

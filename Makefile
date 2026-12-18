@@ -14,7 +14,7 @@ SMOKE_ID := org.borno.inputmethod.Borno.Smoke
 SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macos$(MACOS_MIN) \
 	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
-CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift
+CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
 .PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons

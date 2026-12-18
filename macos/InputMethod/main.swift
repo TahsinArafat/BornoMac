@@ -11,7 +11,7 @@ do {
               let service = bundle.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String,
               let name = bundle.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
               NSClassFromString(name) == controller else { throw StartupError.invalidBundle }
-        guard BornoBridge() != nil else { throw StartupError.bridge }
+        guard BornoBridge.abiAvailable else { throw StartupError.bridge }
 
         let smoke = Array(CommandLine.arguments.dropFirst()) == ["--smoke-server"]
         // Use the same native initializer as release, but only a separately
@@ -22,8 +22,7 @@ do {
         if smoke && (identifier != smokeName || service != smokeName + "_Connection") {
             throw StartupError.invalidBundle
         }
-        // Optional: if seed startup fails, the phonetic keyboard still runs.
-        _ = BornoCandidateService.shared
+        // Register the input listener before optional suggestion setup.
         guard let server = IMKServer(name: service, bundleIdentifier: identifier) else {
             throw StartupError.server
         }

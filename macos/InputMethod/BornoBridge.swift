@@ -29,8 +29,10 @@ struct BornoHostEdit {
 final class BornoBridge {
     private let session: OpaquePointer
 
+    static var abiAvailable: Bool { borno_abi_version() == BORNO_ABI_VERSION }
+
     init?() {
-        guard borno_abi_version() == BORNO_ABI_VERSION else { return nil }
+        guard Self.abiAvailable else { return nil }
         var raw: OpaquePointer?
         guard borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_BORNO, &raw) == BORNO_OK,
               let raw else {

@@ -80,12 +80,23 @@ final class BornoInputController: IMKInputController {
         // A short hand-off only: a new/missing report or different selection
         // invalidates the evidence immediately, and focus changes clear it.
         var readsLeft = 4
+        let committed: Bool
+        let retiredAt: TimeInterval
 
         func beginsAt(_ position: Int) -> Bool {
             position == nextStart || position == decomposedNextStart
         }
     }
 
+    /// Geometry only, retained briefly across explicit reactivation of this
+    /// very same IMK client object. Neither a draft nor a search survives.
+    private struct SuspendedHandoff {
+        let client: AnyObject
+        let mark: RetiredMark
+        let expiry: TimeInterval
+    }
+
+    private static let resumeWindow: TimeInterval = 0.45
     private enum State { case awaitingClient, active, suspended, closed }
     private enum MarkReport { case none, unavailable, range(NSRange) }
 
@@ -96,6 +107,8 @@ final class BornoInputController: IMKInputController {
     private var bridge = BornoBridge()
     private var draft: Draft?
     private var retiredMark: RetiredMark?
+    private var handoff: SuspendedHandoff?
+    private var handoffTimer: Timer?
     private var epoch: UInt64 = 0
     private var inHostTransaction = false
     private let candidates = BornoCandidateService.shared
@@ -105,17 +118,42 @@ final class BornoInputController: IMKInputController {
     // public signal is session-wide; no field contents are queried.
     #if BORNO_TESTING
     var secureInput: () -> Bool = { false }
+    var testFrameworkBoundClient: AnyObject?
+    var handoffClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     #else
+    private let handoffClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private let secureInput: () -> Bool = { IsSecureEventInputEnabled() }
     #endif
 
     override func activateServer(_ sender: Any!) {
-        guard Thread.isMainThread, state != .closed, let object = host(from: sender)?.object else { return }
+        guard Thread.isMainThread, state != .closed else { return }
+        let requested = host(from: sender)?.object
+        // An explicit activation without a usable sender can still name the
+        // bound client through IMK. Do not guess from a late key while suspended,
+        // and don't reset an active word on a duplicate empty activation.
+        if state == .active, requested == nil { return }
+        guard let object = requested ?? frameworkBoundClient() else { return }
         if state == .active, clientObject === object { return }
+        let ownRetiredMark: RetiredMark?
+        if state == .suspended, let handoff,
+           handoff.client === object, handoffClock() <= handoff.expiry, !secureInput() {
+            ownRetiredMark = handoff.mark
+        } else {
+            ownRetiredMark = nil
+        }
+        clearHandoff()
         invalidateComposition()
         epoch &+= 1
         clientObject = object
         state = .active
+        retiredMark = ownRetiredMark
+    }
+
+    private func frameworkBoundClient() -> AnyObject? {
+        #if BORNO_TESTING
+        if let tested = host(from: testFrameworkBoundClient) { return tested.object }
+        #endif
+        return host(from: client())?.object
     }
 
     override func deactivateServer(_ sender: Any!) {
@@ -126,7 +164,34 @@ final class BornoInputController: IMKInputController {
         if !inHostTransaction {
             _ = transact(.finalize, client: host.client, object: host.object)
         }
-        if isOwner(host.object, epoch: endingEpoch) { stop(as: .suspended) }
+        if isOwner(host.object, epoch: endingEpoch) {
+            let lastCommit = !secureInput() ? retiredMark : nil
+            stop(as: .suspended)
+            if let lastCommit, lastCommit.committed, lastCommit.readsLeft > 0 {
+                keepHandoff(lastCommit, client: host.object)
+            }
+        }
+    }
+
+    private func keepHandoff(_ mark: RetiredMark, client: AnyObject) {
+        let expiry = mark.retiredAt + Self.resumeWindow
+        let remaining = expiry - handoffClock()
+        guard remaining > 0 else { return }
+        handoff = SuspendedHandoff(client: client, mark: mark, expiry: expiry)
+        let timer = Timer(timeInterval: remaining, target: self, selector: #selector(expireHandoff(_:)),
+                          userInfo: nil, repeats: false)
+        handoffTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc private func expireHandoff(_ timer: Timer) {
+        if handoffTimer === timer { clearHandoff() }
+    }
+
+    private func clearHandoff() {
+        handoffTimer?.invalidate()
+        handoffTimer = nil
+        handoff = nil
     }
 
     override func inputControllerWillClose() {
@@ -375,7 +440,8 @@ final class BornoInputController: IMKInputController {
         }
         retiredMark = RetiredMark(anchor: anchor, oldWidths: previous.history,
                                   nextStart: anchor + widths.exact,
-                                  decomposedNextStart: anchor + widths.decomposed)
+                                  decomposedNextStart: anchor + widths.decomposed,
+                                  committed: !committed.isEmpty, retiredAt: handoffClock())
     }
 
     private func resolveRetiredReport(_ report: MarkReport, selection: NSRange?) -> MarkReport {
@@ -484,6 +550,7 @@ final class BornoInputController: IMKInputController {
     }
 
     private func stop(as next: State) {
+        clearHandoff()
         invalidateComposition()
         epoch &+= 1
         clientObject = nil

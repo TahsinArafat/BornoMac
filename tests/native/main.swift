@@ -138,10 +138,12 @@ private struct Rig {
     let controller: BornoInputController
     let client: Client
 
-    init(_ label: String, prefix: String = "", suffix: String = "") {
+    init(_ label: String, prefix: String = "", suffix: String = "",
+         frameworkClient: Bool = false, preactivate: Bool = true) {
         client = Client(label, prefix: prefix, suffix: suffix)
         controller = BornoInputController(server: nil, delegate: nil, client: nil)
-        controller.activateServer(client)
+        if frameworkClient { controller.testFrameworkBoundClient = client }
+        if preactivate { controller.activateServer(client) }
     }
 
     @discardableResult
@@ -556,6 +558,44 @@ do {
           "known clean focus can start fresh composition")
     check(rig.client.view.string == "🧪আমি Z" && new.view.string == "🧪বABCD",
           "independent focus has no previous draft or word")
+}
+
+do {
+    let cold = Rig("cold event before activation", prefix: "🧪", frameworkClient: true, preactivate: false)
+    check(cold.key("a", code: UInt16(kVK_ANSI_A)), "first delivered event starts a cold native controller")
+    check(cold.key("m", code: UInt16(kVK_ANSI_M)), "second cold event stays Bengali")
+    cold.controller.activateServer(cold.client)
+    check(cold.key("i", code: UInt16(kVK_ANSI_I)) && cold.shown == "আমি",
+          "delayed activation does not reset the first two delivered keys")
+}
+
+do {
+    let rig = Rig("quick same-field source switch", prefix: "🧪", suffix: "Z")
+    rig.type("ami")
+    rig.client.retirementLag = 2
+    rig.controller.deactivateServer(rig.client)
+    check(rig.client.view.string == "🧪আমিZ" && rig.client.inserts == 1, "deactivation finalized only our mark")
+    check(!rig.key("b", code: UInt16(kVK_ANSI_B)), "no implicit resurrection while suspended")
+    rig.controller.activateServer(rig.client)
+    check(rig.key("b", code: UInt16(kVK_ANSI_B)), "first delivered letter after quick reactivation stays Bangla")
+    check(rig.key("a", code: UInt16(kVK_ANSI_A)), "second delivered letter after quick reactivation stays Bangla")
+    check(rig.key(" "), "new word commits once after source switch")
+    check(rig.client.view.string == "🧪আমিবা Z" && rig.client.inserts == 2,
+          "fresh composition starts at the previously committed caret")
+}
+
+do {
+    let rig = Rig("explicit sender-less activation", prefix: "Z", frameworkClient: true)
+    rig.controller.deactivateServer(rig.client)
+    rig.controller.activateServer(nil)
+    check(rig.key("b", code: UInt16(kVK_ANSI_B)), "explicit reactivation can recover its framework-bound client")
+    check(rig.key("a", code: UInt16(kVK_ANSI_A)) && rig.shown == "বা", "same bound client keeps the first letters")
+
+    let noBound = Rig("sender-less activation without a framework binding", prefix: "Z")
+    noBound.controller.deactivateServer(noBound.client)
+    noBound.controller.activateServer(nil)
+    check(!noBound.key("b", code: UInt16(kVK_ANSI_B)), "no fallback owner is guessed for a suspended client")
+    check(noBound.client.view.string == "Z", "unknown owner receives no Borno edit")
 }
 
 private let down = UInt16(kVK_DownArrow)

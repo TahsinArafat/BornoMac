@@ -4,6 +4,8 @@
 
 Borno's macOS controller uses the same phonetic profile as the standalone Rust CLI.
 See [CORE.md](CORE.md) for more examples and known layout differences.
+The separate [offline suggestion engine](SUGGESTIONS.md) now has a developer
+CLI; it is not linked into the current Mac app and has no panel yet.
 
 ## Build and verify
 

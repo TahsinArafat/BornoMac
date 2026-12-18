@@ -5,6 +5,13 @@
 
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, fmt};
 
+mod worker;
+pub use worker::{Submit, SuggestionWorker};
+
+/// Development-only TSV sample. It is not linked into the current macOS app.
+pub const SEED_TSV: &str = include_str!("../data/seed.tsv");
+pub const SEED_REVISION: u64 = 1;
+
 /// The raw candidate is option one; this is the total number including it.
 pub const MAX_OPTIONS: usize = 5;
 pub const MAX_READING_BYTES: usize = 48;

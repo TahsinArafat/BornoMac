@@ -56,9 +56,16 @@ final class BornoCandidateService: NSObject {
         case preview(Int), submit(Int), receive(Int), promote([String], Int)
     }
     private var phase = Phase.preview(0)
+    private static let caretRetry: [TimeInterval] = [0.009, 0.015, 0.024, 0.036, 0.048, 0.065, 0.085]
 
     #if BORNO_TESTING
     var testSkipWorker = false
+    var testExerciseWindow = false
+
+    var testVisibleWindow: Int? {
+        guard let panel, panel.isVisible, !panel.isKeyWindow else { return nil }
+        return panel.windowNumber
+    }
     #endif
 
     private override init() { super.init() }
@@ -74,12 +81,29 @@ final class BornoCandidateService: NSObject {
         return sessionCounter
     }
 
-    func schedule(for controller: BornoInputController, snapshot: BornoCandidateStamp) {
+    /// Revoke the selectable snapshot before an ordinary edit. Keep the
+    /// window in place until that same composition renders its next mark.
+    func beginEdit(for controller: BornoInputController) {
+        guard owner === controller else { return }
+        cancelRanking()
+        stamp = nil
+        highlight = 0
+        if words.count > 1 { words.removeSubrange(1...) }
+    }
+
+    func endEdit(for controller: BornoInputController) {
+        if owner === controller, stamp == nil { clear() }
+    }
+
+    func schedule(for controller: BornoInputController, snapshot: BornoCandidateStamp,
+                  literal: String, sameDraftAnchor: Bool) {
         guard snapshot.session != 0 else { return }
-        if stamp != nil { clear() }
+        let previousCaret = sameDraftAnchor && owner === controller && !words.isEmpty ? caret : nil
+        if previousCaret == nil { clear() }
         owner = controller
         stamp = snapshot
-        arm(.preview(5), after: 0.004)
+        if let previousCaret, !show([literal], at: previousCaret) { hideVisible() }
+        arm(.preview(0), after: 0.004)
     }
 
     func dismiss(for controller: BornoInputController) {
@@ -130,13 +154,17 @@ final class BornoCandidateService: NSObject {
         return worker
     }
 
-    private func clear() {
+    private func cancelRanking() {
         request?.invalidate()
         request = nil
+        phase = .preview(0)
         if let worker { borno_candidates_invalidate(worker) }
+    }
+
+    private func clear() {
+        cancelRanking()
         owner = nil
         stamp = nil
-        phase = .preview(0)
         hideVisible()
     }
 
@@ -167,19 +195,22 @@ final class BornoCandidateService: NSObject {
         let step = phase
         phase = .preview(0)
         switch step {
-        case .preview(let retries):
+        case .preview(let step):
             let geometry = owner.candidateAnchor(for: stamp)
             guard self.owner === owner, self.stamp == stamp else { return }
             guard let geometry else {
                 hideVisible()
-                if retries > 0 { arm(.preview(retries - 1), after: 0.009) } else { clear() }
+                if Self.caretRetry.indices.contains(step) { arm(.preview(step + 1), after: Self.caretRetry[step]) }
+                else { clear() }
                 return
             }
             if words.isEmpty || caret != geometry.rect {
                 guard show([input.literal], at: geometry.rect) else { clear(); return }
             }
             if geometry.alternatesAllowed { arm(.submit(3), after: 0.001) }
-            else if retries > 0 { arm(.preview(retries - 1), after: 0.009) }
+            else if Self.caretRetry.indices.contains(step) {
+                arm(.preview(step + 1), after: Self.caretRetry[step])
+            }
 
         case .submit(let retries):
             // No key-handler wait. Typed preview above does not depend on
@@ -251,11 +282,15 @@ final class BornoCandidateService: NSObject {
     private func paint() -> Bool {
         guard let caret, !words.isEmpty else { return false }
         #if BORNO_TESTING
-        return caret.height > 0 // do not order a desktop window in tests
+        if !testExerciseWindow { return caret.height > 0 }
+        // Exercise the real window ordering without covering the user's
+        // desktop. The offscreen render checks appearance separately.
+        if panel == nil { panel = BornoCandidateWindow() }
+        panel?.alphaValue = 0
         #else
         if panel == nil { panel = BornoCandidateWindow() }
-        return panel?.present(words: words, highlight: highlight, caret: caret) == true
         #endif
+        return panel?.present(words: words, highlight: highlight, caret: caret) == true
     }
 
     #if BORNO_TESTING
@@ -303,8 +338,8 @@ final class BornoCandidateWindow: NSPanel {
               let frame = Self.placement(caret: caret, size: content.frame.size, within: screen.visibleFrame)
         else { orderOut(nil); return false }
         contentView = content
-        setFrame(frame, display: true)
-        orderFrontRegardless()
+        setFrame(frame, display: false)
+        if !isVisible { orderFrontRegardless() }
         return isVisible
     }
 

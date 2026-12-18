@@ -97,7 +97,7 @@ final class BornoInputController: IMKInputController {
     }
 
     private static let resumeWindow: TimeInterval = 0.45
-    private enum State { case awaitingClient, active, suspended, closed }
+    private enum State { case awaitingClient, awaitingConfirmedBinding, active, suspended, closed }
     private enum MarkReport { case none, unavailable, range(NSRange) }
 
     private static let currentMarkOrCaret = NSRange(location: NSNotFound, length: NSNotFound)
@@ -111,6 +111,10 @@ final class BornoInputController: IMKInputController {
     private var handoffTimer: Timer?
     private var epoch: UInt64 = 0
     private var inHostTransaction = false
+    // A host can deliver another key while answering a read-only geometry
+    // request. The read is expendable; that key is not. True edit/commit
+    // calls still keep their original reentrancy guard.
+    private var readingCandidateGeometry = false
     private let candidates = BornoCandidateService.shared
     private lazy var candidateSession = candidates.allocateSession()
 
@@ -132,14 +136,16 @@ final class BornoInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         guard Thread.isMainThread, state != .closed else { return }
         let requested = host(from: sender)?.object
-        // An explicit activation without a usable sender can still name the
-        // bound client through IMK. Do not guess from a late key while suspended,
-        // and don't reset an active word on a duplicate empty activation.
-        if state == .active, requested == nil { return }
-        guard let object = requested ?? frameworkBoundClient() else { return }
+        // Sender-less activations can still bind a different current client.
+        // An unbound explicit activation may wait for IMK to confirm the
+        // first event's target, but a suspended callback cannot self-activate.
+        guard let object = requested ?? frameworkBoundClient() else {
+            if state == .suspended { state = .awaitingConfirmedBinding }
+            return
+        }
         if state == .active, clientObject === object { return }
         let ownRetiredMark: RetiredMark?
-        if state == .suspended, let handoff,
+        if (state == .suspended || state == .awaitingConfirmedBinding), let handoff,
            handoff.client === object, handoffClock() <= handoff.expiry, !secureInput() {
             ownRetiredMark = handoff.mark
         } else {
@@ -161,7 +167,8 @@ final class BornoInputController: IMKInputController {
     }
 
     override func deactivateServer(_ sender: Any!) {
-        guard Thread.isMainThread, let host = host(from: sender),
+        guard Thread.isMainThread,
+              let host = host(from: sender) ?? host(from: frameworkBoundClient()),
               isOwner(host.object, epoch: epoch) else { return }
         let endingEpoch = epoch
         candidates.dismiss(for: self)
@@ -228,7 +235,14 @@ final class BornoInputController: IMKInputController {
               !inHostTransaction, let host = host(from: sender) else { return false }
         // A first event may precede explicit activation; a late event after
         // deactivation never implicitly opens a new session.
-        if state == .awaitingClient { activateServer(sender) }
+        if state == .awaitingClient {
+            activateServer(sender)
+        } else if state == .awaitingConfirmedBinding || (state == .active && clientObject !== host.object) {
+            // Accept only the exact new endpoint already bound by IMK, never
+            // a sender claiming the same bundle ID, field name, or geometry.
+            guard frameworkBoundClient() === host.object else { return false }
+            activateServer(sender)
+        }
         guard isOwner(host.object, epoch: epoch) else { return false }
         if secureInput() {
             invalidateComposition()
@@ -261,8 +275,15 @@ final class BornoInputController: IMKInputController {
             }
         }
         guard isOwner(host.object, epoch: expectedEpoch) else { return false }
-        candidates.dismiss(for: self)
-        return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+        switch key {
+        case .text, .backspace:
+            candidates.beginEdit(for: self)
+            defer { candidates.endEdit(for: self) }
+            return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+        default:
+            candidates.dismiss(for: self)
+            return transact(key, client: host.client, object: host.object, securedAtEntry: true)
+        }
     }
 
     /// The optional worker sees the Rust snapshot, never a host object or any
@@ -288,10 +309,10 @@ final class BornoInputController: IMKInputController {
     }
 
     func candidateAnchor(for stamp: BornoCandidateStamp) -> BornoCandidateGeometry? {
-        guard candidateSource(for: stamp) != nil, let host = host(from: clientObject),
-              var prior = draft else { return nil }
-        inHostTransaction = true
-        defer { inHostTransaction = false }
+        guard !readingCandidateGeometry, candidateSource(for: stamp) != nil,
+              let host = host(from: clientObject), var prior = draft else { return nil }
+        readingCandidateGeometry = true
+        defer { readingCandidateGeometry = false }
         func current() -> Bool {
             !secureInput() && isOwner(host.object, epoch: stamp.activation)
                 && draft?.revision == stamp.composition
@@ -309,6 +330,7 @@ final class BornoInputController: IMKInputController {
         case .range(let span):
             guard Self.stillOwned(&prior, report: report, selection: selection, canContinue: false)
             else { return nil }
+            draft?.history.acknowledge(span.length)
             verifiedSpan = span
         case .unavailable:
             // A native current caret at our known endpoint can anchor a
@@ -318,7 +340,12 @@ final class BornoInputController: IMKInputController {
             else { return nil }
             verifiedSpan = nil
         case .none:
-            return nil // e.g. mark has not caught up; caller may briefly retry
+            // Some bridges initially answer "no mark" even though their
+            // caret already moved to the exact endpoint we just rendered.
+            // Preview only while that mark has never been acknowledged.
+            guard prior.history.observed == 0, let selection, let start = prior.anchor,
+                  selection.location > start, prior.history.knows(selection.location - start) else { return nil }
+            verifiedSpan = nil
         }
 
         var ranges: [NSRange] = []
@@ -335,15 +362,13 @@ final class BornoInputController: IMKInputController {
             }
         }
 
-        // Some hosts supply the line rectangle only through this native
-        // method. Try a known mark or caret index, never text or arbitrary 0.
-        if let position = verifiedSpan.map({ NSMaxRange($0) - 1 }) ?? selection?.location {
-            var line = NSRect.zero
-            _ = host.client.attributes(forCharacterIndex: position, lineHeightRectangle: &line)
-            guard current(), Self.usableCaret(line) else { return nil }
-            return BornoCandidateGeometry(rect: line.standardized, alternatesAllowed: verifiedSpan != nil)
-        }
-        return nil
+        // Unlike firstRect(forCharacterRange:), this IMK index is relative
+        // to the inline composition. Zero is also the prescribed fallback
+        // when there is no inline range. An absolute index fails after text.
+        var line = NSRect.zero
+        _ = host.client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+        guard current(), Self.usableCaret(line) else { return nil }
+        return BornoCandidateGeometry(rect: line.standardized, alternatesAllowed: verifiedSpan != nil)
     }
 
     private static func usableCaret(_ rect: NSRect) -> Bool {
@@ -410,8 +435,13 @@ final class BornoInputController: IMKInputController {
         if before == nil {
             // If the host removed our old mark, a valid incoming letter can
             // begin a fresh word instead of leaking out as raw Latin.
-            guard canStart, (selection?.length ?? 0) == 0 else { return false }
+            guard canStart else { return false }
             if case .range = reported { return false } // never take someone else's mark
+            if let selection, selection.length > 0 {
+                // Normal typing replaces a selected range when the host
+                // confirms there is no mark; don't guess if it's unknown.
+                guard case .none = reported else { return false }
+            }
             guard client.supportsUnicode(), isOwner(object, epoch: expectedEpoch) else { return false }
         }
 
@@ -440,9 +470,12 @@ final class BornoInputController: IMKInputController {
             client.setMarkedText(edit.text as NSString, selectionRange: NSRange(location: units, length: 0),
                                  replacementRange: Self.currentMarkOrCaret)
             // Never query geometry or run a lookup inside this host callback.
-            if isOwner(object, epoch: expectedEpoch), draft?.revision == edit.revision {
+            if isOwner(object, epoch: expectedEpoch), draft?.revision == edit.revision,
+               Self.canPreview(edit.text) {
+                let sameAnchor = before?.anchor != nil && before?.anchor == anchor && before?.text.isEmpty == false
                 candidates.schedule(for: self, snapshot: BornoCandidateStamp(
-                    session: candidateSession, activation: expectedEpoch, composition: edit.revision))
+                    session: candidateSession, activation: expectedEpoch, composition: edit.revision),
+                    literal: edit.text, sameDraftAnchor: sameAnchor)
             }
         case BORNO_EDIT_CLEAR_MARK:
             if draft?.text.isEmpty == false {

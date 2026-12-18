@@ -20,6 +20,8 @@ private final class Client: NSObject, IMKTextInput {
     var candidateRect: NSRect = .zero
     var candidateRectFor: ((NSRange) -> NSRect)?
     var candidateLineRect: NSRect = .zero
+    var candidateLineRectFor: ((Int) -> NSRect)?
+    var didQueryCandidateRect: (() -> Void)?
     var hideMarkReads = 0
     var unavailableMarkReads = 0
     var forcedSelectionRange: NSRange?
@@ -132,7 +134,7 @@ private final class Client: NSObject, IMKTextInput {
                         inMarkedRange: UnsafeMutablePointer<ObjCBool>!) -> Int { NSNotFound }
     func attributes(forCharacterIndex index: Int,
                     lineHeightRectangle lineRect: UnsafeMutablePointer<NSRect>!) -> [AnyHashable: Any]! {
-        lineRect?.pointee = candidateLineRect
+        lineRect?.pointee = candidateLineRectFor?(index) ?? candidateLineRect
         return [:]
     }
     func validAttributesForMarkedText() -> [Any]! { [] }
@@ -147,7 +149,8 @@ private final class Client: NSObject, IMKTextInput {
         fatalError("The IME must not fetch text from the client.")
     }
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer!) -> NSRect {
-        candidateRectFor?(range) ?? candidateRect
+        didQueryCandidateRect?()
+        return candidateRectFor?(range) ?? candidateRect
     }
 }
 
@@ -366,9 +369,11 @@ do {
 do {
     let rig = Rig("host-changes", prefix: "🧪", suffix: "Z")
     rig.client.view.setSelectedRange(NSRange(location: 0, length: 2))
-    check(!rig.key("a") && rig.client.updates == 0, "selected text is left to the host")
+    rig.client.forcedMarkRange = NSRange(location: 0, length: 2)
+    check(!rig.key("a") && rig.client.updates == 0, "foreign marked selection is left to the host")
     check(!rig.key("\u{1B}", code: esc) && rig.client.view.string == "🧪Z",
           "cancel without an owned mark never deletes a selected emoji")
+    rig.client.forcedMarkRange = nil
     rig.client.view.setSelectedRange(NSRange(location: 2, length: 0))
     rig.client.unicode = false
     check(!rig.key("m") && rig.client.updates == 0, "non-Unicode host is not modified")
@@ -727,9 +732,45 @@ do {
     rig.type("bhalo")
     check(pendingOptions(rig)?.0.first == "ভাল", "known prior snapshot")
     check(rig.key("\u{7F}", code: backspace), "new revision differs from the prior snapshot")
-    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "old snapshot gone before reply")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == [rig.shown],
+          "old alternates are gone, retaining only the revised typed preview")
     check(rig.key(" "), "commit before the new query returns")
     check(pendingOptions(rig, atLeast: 1, timeout: 0.10) == nil, "neither revision reopens the panel after commit")
+}
+
+do {
+    let rig = Rig("replace ordinary selection", prefix: "🧪", suffix: "replaceZ")
+    rig.client.view.setSelectedRange(NSRange(location: 2, length: 7))
+    rig.type("ami")
+    check(rig.shown == "আমি" && rig.client.view.string == "🧪আমিZ", "plain selected text is replaced by Bengali, not ASCII")
+    check(rig.key(" ") && rig.client.view.string == "🧪আমি Z", "selected replacement has exactly one Bengali commit")
+}
+
+do {
+    let service = BornoCandidateService.shared
+    service.testExerciseWindow = true
+    NSApplication.shared.setActivationPolicy(.accessory)
+    defer {
+        service.testExerciseWindow = false
+        NSApplication.shared.setActivationPolicy(.prohibited)
+    }
+    let rig = Rig("same word panel keeps its frame but revokes stale choices")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bha")
+    check(pendingOptions(rig) != nil, "first mark has a visible native preview snapshot")
+    let window = service.testVisibleWindow
+    check(window != nil, "the actual non-activating AppKit panel is ordered")
+    check(rig.key("l", code: UInt16(kVK_ANSI_L)), "next rapid Bengali key is consumed")
+    check(service.testVisibleWindow == window, "the same AppKit panel stays ordered after an edit")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == [rig.shown],
+          "same-anchor window retains the new typed row while ranking updates")
+    check(rig.key("o", code: UInt16(kVK_ANSI_O)), "second rapid Bengali key is consumed")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == ["ভাল"],
+          "choices from either old revision are not selectable")
+    check(rig.key("\r", code: enter) && rig.client.view.string == "ভাল",
+          "Return during an unfinished ranking pass commits the typed word")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil
+          && service.testVisibleWindow == nil, "commit actually orders out the retained window")
 }
 
 do {
@@ -775,6 +816,70 @@ do {
     check(rig.key("\u{F701}", code: down) && rig.key("\r", code: enter),
           "explicit candidate commit accepts a verified mark even without a selection range")
     check(rig.client.view.string == "🧪ভালোZ" && rig.client.inserts == 1, "verified mark replaced once")
+}
+
+do {
+    let first = Rig("IMK rebound senderless activation", prefix: "A", frameworkClient: true)
+    first.type("ma")
+    let next = Client("new framework client", prefix: "B")
+    first.controller.testFrameworkBoundClient = next
+    first.controller.deactivateServer(nil)
+    first.controller.activateServer(nil)
+    check(first.key("a", sentBy: next), "senderless activation follows the replaced framework binding")
+    check(first.key("m", sentBy: next) && first.key("i", sentBy: next),
+          "new framework client keeps all its first Bengali letters")
+    check(!first.key("q") && first.client.view.string == "Aমা" && next.view.string == "Bআমি",
+          "old client cannot affect the rebound client")
+}
+
+do {
+    let rig = Rig("synthetic key reenters an async geometry probe", prefix: "🧪", suffix: "Z")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("bha")
+    var delivered = false
+    var consumed = false
+    rig.client.didQueryCandidateRect = {
+        rig.client.didQueryCandidateRect = nil
+        delivered = true
+        consumed = rig.key("l", code: UInt16(kVK_ANSI_L))
+        if !consumed {
+            // Simulate the host's default processing of a delivered key.
+            rig.client.view.insertText("l", replacementRange: NSRange(location: NSNotFound, length: NSNotFound))
+        }
+    }
+    let until = Date().addingTimeInterval(0.25)
+    while !delivered && Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.004)) }
+    check(delivered && consumed, "read-only candidate geometry cannot reject a real nested phonetic key")
+    check(rig.shown == "ভাল" && rig.client.view.string == "🧪ভালZ",
+          "reentrant geometry read leaves the actual Bengali word, not a Latin insertion")
+    check(pendingOptions(rig, atLeast: 1)?.0.first == "ভাল", "old geometry cannot publish the previous revision")
+}
+
+do {
+    let prefix = String(repeating: "Z", count: 800)
+    let rig = Rig("IME line fallback uses an inline index", prefix: prefix)
+    var received: [Int] = []
+    rig.client.candidateLineRectFor = { index in
+        received.append(index)
+        return index == 0 ? syntheticCaret : .zero
+    }
+    rig.type("bhalo")
+    check(pendingOptions(rig)?.0.dropFirst().first == "ভালো", "a late-document composition still gets alternatives")
+    check(!received.isEmpty && received.allSatisfy({ $0 == 0 }), "IMK line lookup uses a composition-relative zero")
+}
+
+do {
+    let rig = Rig("late no-mark report can show the owned literal")
+    rig.client.candidateRect = syntheticCaret
+    rig.client.forcedMarkRange = NSRange(location: NSNotFound, length: 0)
+    rig.type("b")
+    check(pendingOptions(rig, atLeast: 1)?.0 == ["ব"], "a fresh exact Bengali caret endpoint gets a typed-only row")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller)?.0 == ["ব"],
+          "typed row stays while the host still has not confirmed a mark")
+    rig.client.forcedMarkRange = nil
+    check(pendingOptions(rig)?.0.first == "ব", "late mark upgrades the same row without an additional key")
+    check(rig.key(" ") && rig.client.view.string == "ব ", "a delayed promotion never changes the normal commit")
 }
 
 do {

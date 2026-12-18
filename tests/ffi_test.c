@@ -85,7 +85,90 @@ static void check_suggestions(BornoSession *session) {
     puts("PASS C candidate ABI: exact revision, bounds, owned result, and literal-only reducer");
 }
 
-int main(void) {
+
+static void check_profiles(void) {
+    BornoSession *s = NULL;
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_AVRO, &s) == BORNO_OK);
+    expect_edit(s, event(BORNO_EVENT_TEXT, "n"), BORNO_EDIT_MARK, 1, "ন");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "g"), BORNO_EDIT_MARK, 1, "ং");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "O"), BORNO_EDIT_MARK, 1, "ঙ্গো");
+    expect_edit(s, event(BORNO_EVENT_ENTER, NULL), BORNO_EDIT_INSERT, 1, "ঙ্গো");
+    borno_session_destroy(s);
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_KHIPRO_CLASSIC, &s) == BORNO_OK);
+    expect_edit(s, event(BORNO_EVENT_TEXT, "b"), BORNO_EDIT_MARK, 1, "ব");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "a"), BORNO_EDIT_MARK, 1, "বা");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "x"), BORNO_EDIT_MARK, 1, "বাং");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "l"), BORNO_EDIT_MARK, 1, "বাংল");
+    expect_edit(s, event(BORNO_EVENT_TEXT, "a"), BORNO_EDIT_MARK, 1, "বাংলা");
+    expect_edit(s, event(BORNO_EVENT_ENTER, NULL), BORNO_EDIT_INSERT, 1, "বাংলা");
+    borno_session_destroy(s);
+
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_NATIONAL, &s) == BORNO_OK);
+    expect_error(s, event(BORNO_EVENT_PHYSICAL, "f"), BORNO_INVALID);
+    expect_error(s, event(BORNO_EVENT_PHYSICAL, "f4"), BORNO_INVALID);
+    expect_error(s, event(BORNO_EVENT_PHYSICAL, "F0"), BORNO_INVALID);
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "f0"), BORNO_EDIT_INSERT, 1, "ব");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "42"), BORNO_EDIT_INSERT, 1, "৳");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "j2"), BORNO_EDIT_NONE, 0, "");
+    assert(!borno_session_has_input(s));
+    borno_session_destroy(s);
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_PROBHAT, &s) == BORNO_OK);
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "r2"), BORNO_EDIT_INSERT, 1, "₹");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, ".2"), BORNO_EDIT_INSERT, 1, "়");
+    borno_session_destroy(s);
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_LATIN, &s) == BORNO_OK);
+    expect_edit(s, event(BORNO_EVENT_TEXT, "b"), BORNO_EDIT_NONE, 0, "");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "f1"), BORNO_EDIT_NONE, 0, "");
+    expect_edit(s, event(BORNO_EVENT_RESET, NULL), BORNO_EDIT_NONE, 0, "");
+    borno_session_destroy(s);
+    puts("PASS C ABI: stable profile IDs, distinct phonetic and fixed-layout mappings, modifiers and Latin");
+}
+
+static void check_pack(const char *path, int fallback) {
+    BornoCandidateWorker *w = NULL;
+    const BornoBytes invalid = {(const uint8_t *)"relative.tsv", 12};
+    assert(borno_candidates_create_pack(BORNO_ABI_VERSION, invalid, &w) == BORNO_INVALID && !w);
+    const BornoBytes packed = {(const uint8_t *)path, strlen(path)};
+    assert(borno_candidates_create_pack(255, packed, &w) == BORNO_VERSION_MISMATCH && !w);
+    assert(borno_candidates_create_pack(BORNO_ABI_VERSION, packed, &w) == BORNO_OK && w);
+    BornoSession *s = NULL;
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_BORNO, &s) == BORNO_OK);
+    uint64_t revision = 0;
+    for (const char *keys = fallback ? "bhalo" : "bangla"; *keys; keys++) {
+        char key[] = {*keys, 0};
+        BornoEvent e = event(BORNO_EVENT_TEXT, key);
+        BornoEdit out;
+        assert(borno_session_step(s, &e, &out, sizeof(out)) == BORNO_OK);
+        revision = out.revision;
+        borno_edit_release(&out, sizeof(out));
+    }
+    BornoCandidateToken token = {2, 4, revision};
+    assert(borno_candidates_submit_settings(w, s, token, 0) == BORNO_INVALID);
+    const struct timespec pause = {0, 2000000};
+    int status = BORNO_CANDIDATE_BUSY;
+    for (unsigned i = 0; i < 100 && status == BORNO_CANDIDATE_BUSY; i++) {
+        status = borno_candidates_submit_settings(w, s, token, 42);
+        if (status == BORNO_CANDIDATE_BUSY) nanosleep(&pause, NULL);
+    }
+    assert(status == BORNO_OK);
+    BornoCandidateResult *answer = NULL;
+    for (unsigned i = 0; i < 1000 && !answer; i++) {
+        answer = borno_candidates_take(w);
+        if (!answer) nanosleep(&pause, NULL);
+    }
+    assert(answer && borno_candidates_result_settings(answer) == 42);
+    const char *expected = fallback ? "ভালো" : "বাংলাদেশের";
+    int found = 0;
+    for (uint32_t i = 1; i < borno_candidates_count(answer); ++i) {
+        BornoBytes row = borno_candidates_text(answer, i);
+        if (row.len == strlen(expected) && memcmp(row.data, expected, row.len) == 0) found = 1;
+    }
+    assert(found);
+    borno_candidates_release(answer);
+    borno_candidates_destroy(w);
+    borno_session_destroy(s);
+}
+int main(int argc, char **argv) {
     assert(borno_abi_version() == BORNO_ABI_VERSION);
     BornoSession *a = NULL, *b = NULL;
     assert(borno_session_create(999, &a) == BORNO_VERSION_MISMATCH && !a);
@@ -144,5 +227,11 @@ int main(void) {
     borno_session_destroy(a);
     borno_session_destroy(b);
     borno_session_destroy(NULL);
+    check_profiles();
+    if (argc == 2) {
+        check_pack(argv[1], 0);
+        check_pack("/dev/null", 1);
+        puts("PASS C ABI: bundled dictionary, settings generation, and invalid-file seed fallback");
+    }
     puts("PASS C ABI: layout, lifetimes, independent sessions, UTF-8, bounds, version and error recovery");
 }

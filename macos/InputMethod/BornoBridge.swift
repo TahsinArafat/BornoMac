@@ -2,11 +2,13 @@ import BornoFFI
 import Foundation
 
 enum BornoKey {
-    case text(String), backspace, escape, enter, finalize, reset
+    case text(String), physical(UInt8, UInt8), backspace, escape, enter, finalize, reset
 
     fileprivate var request: (kind: UInt32, text: String) {
         switch self {
         case .text(let text): (BORNO_EVENT_TEXT, text)
+        case .physical(let key, let layer):
+            (BORNO_EVENT_PHYSICAL, String(decoding: [key, 48 + layer], as: UTF8.self))
         case .backspace: (BORNO_EVENT_BACKSPACE, "")
         case .escape: (BORNO_EVENT_ESCAPE, "")
         case .enter: (BORNO_EVENT_ENTER, "")
@@ -31,10 +33,10 @@ final class BornoBridge {
 
     static var abiAvailable: Bool { borno_abi_version() == BORNO_ABI_VERSION }
 
-    init?() {
+    init?(layout: BornoLayout = .borno) {
         guard Self.abiAvailable else { return nil }
         var raw: OpaquePointer?
-        guard borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_BORNO, &raw) == BORNO_OK,
+        guard borno_session_create_profile(BORNO_ABI_VERSION, layout.rawValue, &raw) == BORNO_OK,
               let raw else {
             return nil
         }
@@ -44,7 +46,7 @@ final class BornoBridge {
     deinit { borno_session_destroy(session) }
 
     func submitCandidates(to worker: OpaquePointer, stamp: BornoCandidateStamp) -> Int32 {
-        borno_candidates_submit(worker, session, stamp.ffi)
+        borno_candidates_submit_settings(worker, session, stamp.ffi, stamp.settings)
     }
 
     func step(_ key: BornoKey) -> BornoHostEdit? {

@@ -104,7 +104,9 @@ final class BornoInputController: IMKInputController {
     private var state = State.awaitingClient
     // Keep the same proxy alive while active, then release it on deactivate.
     private var clientObject: AnyObject?
-    private var bridge = BornoBridge()
+    private let preferences = BornoPreferences.shared
+    private var activeLayout = BornoPreferences.shared.snapshot.layout
+    private var bridge = BornoBridge(layout: BornoPreferences.shared.snapshot.layout)
     private var draft: Draft?
     private var retiredMark: RetiredMark?
     private var handoff: SuspendedHandoff?
@@ -143,12 +145,56 @@ final class BornoInputController: IMKInputController {
             entry.isEnabled = enabled
             menu.addItem(entry)
         }
-        item("Start 45-Second Test Diagnostics", action: #selector(startTestDiagnostics(_:)),
-             enabled: !trace.recording)
-        item(trace.recording ? "Stop and View Test Diagnostics…" : "View Test Diagnostics…",
-             action: #selector(viewTestDiagnostics(_:)), enabled: trace.hasReport)
-        item("Clear Test Diagnostics", action: #selector(clearTestDiagnostics(_:)), enabled: trace.hasReport)
+        let layouts = NSMenu(title: "Typing layout")
+        layouts.autoenablesItems = false
+        let options: [(BornoLayout, Selector)] = [
+            (.borno, #selector(pickBorno(_:))), (.avro, #selector(pickAvro(_:))),
+            (.khiproClassic, #selector(pickKhipro(_:))), (.national, #selector(pickNational(_:))),
+            (.probhat, #selector(pickProbhat(_:))), (.latin, #selector(pickLatin(_:))),
+        ]
+        for (profile, action) in options {
+            let entry = NSMenuItem(title: profile.title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.state = preferences.snapshot.layout == profile ? .on : .off
+            layouts.addItem(entry)
+        }
+        let grouping = NSMenuItem(title: "Typing layout", action: nil, keyEquivalent: "")
+        grouping.submenu = layouts
+        menu.addItem(grouping)
+        item("Borno Preferences…", action: #selector(openPreferences(_:)))
+        menu.addItem(.separator())
+        let diagnostics = NSMenu(title: "Test diagnostics")
+        diagnostics.autoenablesItems = false
+        func diagnostic(_ title: String, _ action: Selector, _ enabled: Bool) {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.isEnabled = enabled
+            diagnostics.addItem(entry)
+        }
+        diagnostic("Start 45-Second Test Diagnostics", #selector(startTestDiagnostics(_:)), !trace.recording)
+        diagnostic(trace.recording ? "Stop and View Test Diagnostics…" : "View Test Diagnostics…",
+                   #selector(viewTestDiagnostics(_:)), trace.hasReport)
+        diagnostic("Clear Test Diagnostics", #selector(clearTestDiagnostics(_:)), trace.hasReport)
+        let tools = NSMenuItem(title: "Test diagnostics", action: nil, keyEquivalent: "")
+        tools.submenu = diagnostics
+        menu.addItem(tools)
         return menu
+    }
+
+    // IMK may pass a command dictionary. Do not inspect its client identity.
+    @objc private func pickBorno(_ sender: Any?) { chooseLayout(.borno) }
+    @objc private func pickAvro(_ sender: Any?) { chooseLayout(.avro) }
+    @objc private func pickKhipro(_ sender: Any?) { chooseLayout(.khiproClassic) }
+    @objc private func pickNational(_ sender: Any?) { chooseLayout(.national) }
+    @objc private func pickProbhat(_ sender: Any?) { chooseLayout(.probhat) }
+    @objc private func pickLatin(_ sender: Any?) { chooseLayout(.latin) }
+
+    private func chooseLayout(_ layout: BornoLayout) {
+        if Thread.isMainThread { preferences.setLayout(layout) }
+    }
+
+    @objc private func openPreferences(_ sender: Any?) {
+        if Thread.isMainThread { preferences.show() }
     }
 
     // IMK can pass a command dictionary here. Do not inspect it.
@@ -300,6 +346,8 @@ final class BornoInputController: IMKInputController {
             invalidateComposition()
             return false
         }
+        guard synchronizeLayout(client: host.client, object: host.object) else { return false }
+        if activeLayout == .latin { return false }
         let expectedEpoch = epoch
         let key = normalize(event)
         if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
@@ -333,7 +381,7 @@ final class BornoInputController: IMKInputController {
         }
         guard isOwner(host.object, epoch: expectedEpoch) else { return false }
         switch key {
-        case .text, .backspace:
+        case .text, .physical, .backspace:
             candidates.beginEdit(for: self)
             defer { candidates.endEdit(for: self) }
             consumed = transact(key, client: host.client, object: host.object, securedAtEntry: true)
@@ -344,11 +392,34 @@ final class BornoInputController: IMKInputController {
         return consumed
     }
 
+    /// Reconcile on the owning event, not from a global preferences handler.
+    /// A word already displayed by the old layout can only be finalized in
+    /// its original client. Never reinterpret its stored keys in the new mode.
+    private func synchronizeLayout(client: any IMKTextInput, object: AnyObject) -> Bool {
+        let wanted = preferences.snapshot.layout
+        if activeLayout == wanted { return true }
+        let savedEpoch = epoch
+        if draft != nil { _ = transact(.finalize, client: client, object: object) }
+        guard isOwner(object, epoch: savedEpoch), !secureInput(),
+              preferences.snapshot.layout == wanted, let replacement = BornoBridge(layout: wanted)
+        else { return false }
+        candidates.dismiss(for: self)
+        draft = nil
+        activeLayout = wanted
+        bridge = replacement
+        // A fresh Rust handle starts its revision at zero; it must not share
+        // candidate identity with the previous handle of this native client.
+        epoch &+= 1
+        return true
+    }
+
     /// The optional worker sees the Rust snapshot, never a host object or any
     /// value read from the document. English/mixed drafts are not previews.
     func candidateSource(for stamp: BornoCandidateStamp) -> BornoCandidateInput? {
         if secureInput() { trace.stop(.captureStoppedSecure); return nil }
-        guard !inHostTransaction, state == .active, clientObject != nil,
+        let settings = preferences.snapshot
+        guard settings.suggestions, settings.layout == activeLayout, settings.generation == stamp.settings,
+              !inHostTransaction, state == .active, clientObject != nil,
               candidateSession == stamp.session, epoch == stamp.activation, let bridge,
               let draft, draft.revision == stamp.composition, Self.canPreview(draft.text)
         else { return nil }
@@ -375,6 +446,7 @@ final class BornoInputController: IMKInputController {
         func current() -> Bool {
             !secureInput() && isOwner(host.object, epoch: stamp.activation)
                 && draft?.revision == stamp.composition
+                && preferences.snapshot.generation == stamp.settings
         }
 
         let report = Self.report(host.client.markedRange())
@@ -446,11 +518,32 @@ final class BornoInputController: IMKInputController {
         return NSScreen.screens.contains { $0.frame.contains(coordinate) }
     }
 
+    private static let ansiByKeyCode: [UInt16: UInt8] = [
+        0: 97, 1: 115, 2: 100, 3: 102, 4: 104, 5: 103, 6: 122, 7: 120, 8: 99, 9: 118,
+        11: 98, 12: 113, 13: 119, 14: 101, 15: 114, 16: 121, 17: 116,
+        18: 49, 19: 50, 20: 51, 21: 52, 22: 54, 23: 53, 24: 61, 25: 57, 26: 55, 27: 45,
+        28: 56, 29: 48, 30: 93, 31: 111, 32: 117, 33: 91, 34: 105, 35: 112,
+        37: 108, 38: 106, 39: 39, 40: 107, 41: 59, 42: 92, 43: 44, 44: 47,
+        45: 110, 46: 109, 47: 46, 50: 96,
+    ] // Carbon kVK_ANSI_* positions; values are unshifted ASCII.
+
     private func normalize(_ event: NSEvent) -> BornoKey {
-        if !event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty
-            || server()?.lastKeyEventWasDeadKey() == true {
+        let modifiers = event.modifierFlags
+        if !modifiers.intersection([.command, .control, .function]).isEmpty { return .finalize }
+        if activeLayout.isFixed {
+            let option = modifiers.contains(.option)
+            // IOKit hidsystem/IOLLEvent.h: device right/left alternate masks.
+            // Reject a generic Option flag with no side, or any left Option.
+            let rightOption = modifiers.rawValue & 0x60 == 0x40
+            if option && !rightOption { return .finalize }
+            if !option && server()?.lastKeyEventWasDeadKey() == true { return .finalize }
+            if let key = Self.ansiByKeyCode[event.keyCode] {
+                let layer: UInt8 = (modifiers.contains(.shift) ? 1 : 0) | (option ? 2 : 0)
+                return .physical(key, layer)
+            }
             return .finalize
         }
+        if modifiers.contains(.option) || server()?.lastKeyEventWasDeadKey() == true { return .finalize }
         switch event.keyCode {
         case UInt16(kVK_Delete): return .backspace
         case UInt16(kVK_Escape): return .escape
@@ -544,11 +637,13 @@ final class BornoInputController: IMKInputController {
             client.setMarkedText(edit.text as NSString, selectionRange: NSRange(location: units, length: 0),
                                  replacementRange: Self.currentMarkOrCaret)
             // Never query geometry or run a lookup inside this host callback.
+            let settings = preferences.snapshot
             if isOwner(object, epoch: expectedEpoch), draft?.revision == edit.revision,
-               Self.canPreview(edit.text) {
+               settings.suggestions, settings.layout == activeLayout, Self.canPreview(edit.text) {
                 let sameAnchor = before?.anchor != nil && before?.anchor == anchor && before?.text.isEmpty == false
                 candidates.schedule(for: self, snapshot: BornoCandidateStamp(
-                    session: candidateSession, activation: expectedEpoch, composition: edit.revision),
+                    session: candidateSession, activation: expectedEpoch, composition: edit.revision,
+                    settings: settings.generation),
                     literal: edit.text, sameDraftAnchor: sameAnchor)
             }
         case BORNO_EDIT_CLEAR_MARK:
@@ -573,7 +668,9 @@ final class BornoInputController: IMKInputController {
             let finalText: String
             if let candidate, candidate.stamp.session == candidateSession,
                candidate.stamp.activation == expectedEpoch,
-               candidate.stamp.composition == before?.revision, case .enter = key,
+               candidate.stamp.composition == before?.revision,
+               preferences.snapshot.suggestions, candidate.stamp.settings == preferences.snapshot.generation,
+               case .enter = key,
                case .range(let owned) = reported,
                selection != nil || rawSelection.location == NSNotFound,
                Self.candidateSelection(selection, equalsOrWithin: owned) {
@@ -729,6 +826,7 @@ final class BornoInputController: IMKInputController {
     }
 
     private static func couldBePhonetic(_ key: BornoKey) -> Bool {
+        if case .physical = key { return true }
         guard case .text(let text) = key, text.utf8.count == 1, let byte = text.utf8.first else {
             return false
         }

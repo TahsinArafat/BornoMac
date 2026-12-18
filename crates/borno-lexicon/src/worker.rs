@@ -1,6 +1,10 @@
-use crate::{Lexicon, Query, QueryId, Suggestions, SEED_REVISION, SEED_TSV};
+use crate::{
+    Lexicon, Query, QueryId, Suggestions, MAX_LEXICON_BYTES, PACK_REVISION, SEED_REVISION, SEED_TSV,
+};
 use std::{
-    io,
+    fs::File,
+    io::{self, Read},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -80,6 +84,16 @@ impl SuggestionWorker {
             || Lexicon::from_tsv(SEED_REVISION, SEED_TSV).ok(),
             |_| {},
         )
+    }
+
+    /// The path is caller-supplied by the app bundle. Only the worker opens,
+    /// bounds, decodes and indexes it; missing or invalid data uses the seed.
+    pub fn start_pack(path: PathBuf) -> io::Result<Self> {
+        Self::spawn(PACK_REVISION, move || load_pack(path), |_| {})
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn spawn(
@@ -172,6 +186,30 @@ impl Drop for SuggestionWorker {
         self.signal_exit();
         // The handle detaches. No join, disk access, or notification callback.
     }
+}
+
+fn load_pack(path: PathBuf) -> Option<Lexicon> {
+    let budget = MAX_LEXICON_BYTES - SEED_TSV.len() - 1;
+    let mut data = String::new();
+    let loaded = File::open(path).and_then(|file| {
+        // Bundled regular files only; bound streaming reads even if metadata
+        // changes. No arbitrary user-supplied resource search or network.
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a regular pack",
+            ));
+        }
+        file.take((budget + 1) as u64).read_to_string(&mut data)
+    });
+    if loaded.is_ok() && data.len() <= budget {
+        data.push('\n');
+        data.push_str(SEED_TSV);
+        if let Ok(index) = Lexicon::from_tsv_with_written(PACK_REVISION, &data) {
+            return Some(index);
+        }
+    }
+    Lexicon::from_tsv_with_written(PACK_REVISION, SEED_TSV).ok()
 }
 
 fn run(shared: &Shared, index: &Lexicon, before_lookup: impl Fn(QueryId)) {

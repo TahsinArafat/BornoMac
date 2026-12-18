@@ -5,19 +5,22 @@ struct BornoCandidateStamp: Equatable {
     let session: UInt64
     let activation: UInt64
     let composition: UInt64
+    let settings: UInt64
 
     var ffi: BornoCandidateToken {
         BornoCandidateToken(session: session, activation: activation, composition: composition)
     }
 
-    init(session: UInt64, activation: UInt64, composition: UInt64) {
+    init(session: UInt64, activation: UInt64, composition: UInt64, settings: UInt64) {
         self.session = session
         self.activation = activation
         self.composition = composition
+        self.settings = settings
     }
 
-    init(_ value: BornoCandidateToken) {
-        self.init(session: value.session, activation: value.activation, composition: value.composition)
+    init(_ value: BornoCandidateToken, settings: UInt64) {
+        self.init(session: value.session, activation: value.activation,
+                  composition: value.composition, settings: settings)
     }
 }
 
@@ -57,11 +60,25 @@ final class BornoCandidateService: NSObject {
         case preview(Int), submit(Int), receive(Int), promote([String], Int)
     }
     private var phase = Phase.preview(0)
+    // A paused first word can still get its rankings after a cold index load.
+    // Poll briefly at fast cadence, then back off. Invalidating the stamp
+    // cancels immediately, independent of any I/O on the worker.
+    private static let workerPollLimit = 50
     private static let caretRetry: [TimeInterval] = [0.009, 0.015, 0.024, 0.036, 0.048, 0.065, 0.085]
 
     #if BORNO_TESTING
     var testSkipWorker = false
     var testExerciseWindow = false
+    var testPackPath: String?
+    var testDeferReceiveUntil: TimeInterval = 0
+
+    func testUsePack(_ path: String?) {
+        clear()
+        if let worker { borno_candidates_destroy(worker) }
+        worker = nil
+        triedWorker = false
+        testPackPath = path
+    }
 
     var testVisibleWindow: Int? {
         guard let panel, panel.isVisible, !panel.isKeyWindow else { return nil }
@@ -112,6 +129,8 @@ final class BornoCandidateService: NSObject {
         if owner === controller { clear() }
     }
 
+    func preferencesChanged() { clear() }
+
     func dismissIfOrphaned() {
         if owner == nil, stamp != nil { clear() }
     }
@@ -151,7 +170,20 @@ final class BornoCandidateService: NSObject {
         if !triedWorker {
             triedWorker = true
             var handle: OpaquePointer?
-            if borno_candidates_create(BORNO_ABI_VERSION, &handle) == BORNO_OK { worker = handle }
+            #if BORNO_TESTING
+            let path = testPackPath
+            #else
+            let path = Bundle.main.resourceURL?.appendingPathComponent("Lexicon/borno-bn-v1.tsv").path
+            #endif
+            var status: Int32 = BORNO_INVALID
+            if var path {
+                status = path.withUTF8 { bytes in
+                    borno_candidates_create_pack(BORNO_ABI_VERSION,
+                        BornoBytes(data: bytes.baseAddress, len: bytes.count), &handle)
+                }
+            }
+            if status != BORNO_OK { status = borno_candidates_create(BORNO_ABI_VERSION, &handle) }
+            if status == BORNO_OK { worker = handle }
         }
         return worker
     }
@@ -220,21 +252,29 @@ final class BornoCandidateService: NSObject {
             // worker allocation, supported query vocabulary, or a ready index.
             guard let worker = prepareWorker() else { trace.record(.candidateWorkerUnavailable); return }
             switch input.bridge.submitCandidates(to: worker, stamp: stamp) {
-            case BORNO_OK: arm(.receive(9), after: 0.006)
+            case BORNO_OK: arm(.receive(Self.workerPollLimit), after: 0.006)
             case BORNO_CANDIDATE_BUSY where retries > 0: arm(.submit(retries - 1), after: 0.006)
             default: trace.record(.candidateWorkerUnavailable)
             }
 
         case .receive(let retries):
             guard let worker else { return }
+            let delay: TimeInterval = retries > 40 ? 0.008 : (retries > 20 ? 0.028 : 0.065)
+            #if BORNO_TESTING
+            if ProcessInfo.processInfo.systemUptime < testDeferReceiveUntil, retries > 0 {
+                arm(.receive(retries - 1), after: delay)
+                return
+            }
+            #endif
             guard let result = borno_candidates_take(worker) else {
-                if retries > 0 { arm(.receive(retries - 1), after: 0.008) }
+                if retries > 0 { arm(.receive(retries - 1), after: delay) }
                 else { trace.record(.candidateTimeout); borno_candidates_invalidate(worker) }
                 return
             }
             defer { borno_candidates_release(result) }
             let count = borno_candidates_count(result)
-            guard BornoCandidateStamp(borno_candidates_token(result)) == stamp,
+            guard BornoCandidateStamp(borno_candidates_token(result),
+                                      settings: borno_candidates_result_settings(result)) == stamp,
                   (2...5).contains(count) else { return } // leave the typed row visible
             let literalBytes = borno_candidates_text(result, 0)
             guard (1...192).contains(literalBytes.len), let literalPtr = literalBytes.data,

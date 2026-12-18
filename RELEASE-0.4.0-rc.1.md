@@ -1,0 +1,9 @@
+# Borno 0.4.0 release candidate 1 (arm64, build 8)
+
+**Included:** six native modes; optional offline word suggestions with 60,000 Bengali spellings; native Borno preferences; layout switching without moving drafts across clients; built-in local test diagnostics; previous releases retained for rollback.
+
+**Check before installing:** local development bundle, not notarized. See [README.md](README.md) for safe self-installation, backup, removal and rollback, and [LAYOUTS.md](LAYOUTS.md) for tested examples. Select another macOS input source before switching versions; do not allow two Borno copies in Input Methods. To verify an exported archive run `shasum -a 256 -c Borno-0.4.0-rc.1-arm64.zip.sha256` beside it. Unpack and run `codesign --verify --strict Borno.app` and `shasum -a 256 -c SHA256SUMS` inside the wrapper directory.
+
+**Data and source notices:** `Borno.app/Contents/Resources/Notices/Avro/corresponding-source/` contains matching MPL-1.1 corresponding source (rule data, derived table, generator and controller-independent matcher) beside the original notices. See `Notices/Khipro` (MIT), `Notices/XKB` (upstream notices) and `Contents/Resources/Lexicon` (CC0 pack) for the other third-party materials. No system install or distribution actions were undertaken in the verification.
+
+**Verification scope:** generator + frozen-pack integrity, strict arm64 ad-hoc signature, Rust workspace, native C ABI, synthetic IMK peers with AppKit text views, light/dark native panel previews, an isolated listener startup. The app was not installed, enabled, or used for physical user typing in this pass. Actual cross-process IMK startup, Right Option event delivery, menu navigation/VoiceOver, and the signed new version in TextEdit, Safari/Chrome or VS Code still need a self-test. This is not a guarantee of full published or Windows layout parity, BSTI compliance, complete phonetic matching, or compatibility with all macOS versions.

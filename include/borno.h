@@ -13,6 +13,11 @@ extern "C" {
 
 #define BORNO_PROFILE_HOST_KEYS 0u
 #define BORNO_PROFILE_BORNO 1u
+#define BORNO_PROFILE_AVRO 2u
+#define BORNO_PROFILE_KHIPRO_CLASSIC 3u
+#define BORNO_PROFILE_NATIONAL 4u /* XKB Jatiya */
+#define BORNO_PROFILE_PROBHAT 5u /* XKB Probhat */
+#define BORNO_PROFILE_LATIN 6u
 
 #define BORNO_OK 0
 #define BORNO_INVALID 1
@@ -26,6 +31,7 @@ extern "C" {
 #define BORNO_EVENT_ENTER 4u
 #define BORNO_EVENT_FINALIZE 5u
 #define BORNO_EVENT_RESET 6u
+#define BORNO_EVENT_PHYSICAL 7u
 
 #define BORNO_EDIT_NONE 0u
 #define BORNO_EDIT_MARK 1u
@@ -44,7 +50,10 @@ typedef struct {
     uint32_t struct_size;  /* sizeof(BornoEvent) */
     uint32_t kind;
     uint32_t reserved;     /* zero in version 1 */
-    BornoBytes text;       /* only BORNO_EVENT_TEXT accepts payload; valid UTF-8 */
+    /* TEXT: UTF-8. PHYSICAL: exactly two ASCII bytes: unshifted ANSI
+     * physical key plus '0' (base), '1' (Shift), '2' (Right Option) or
+     * '3' (Shift+Right Option). All other event kinds take no payload. */
+    BornoBytes text;
 } BornoEvent;
 
 typedef struct {
@@ -91,7 +100,7 @@ int32_t borno_session_step(BornoSession *session, const BornoEvent *event,
 void borno_edit_release(BornoEdit *edit, size_t edit_size);
 
 /* Optional offline candidate worker. Creation starts one background thread;
- * compile-time seed loading happens there. Call on one serialized owner.
+ * seed or bundled pack loading happens there. Call on one serialized owner.
  * Submit may return BUSY without waiting, NO_QUERY for an ineligible or stale
  * draft, and never commits. A caller-scheduled query holds no host object.
  * take transfers a result handle if one is ready; a row span is borrowed
@@ -110,10 +119,21 @@ typedef struct {
 
 int32_t borno_candidates_create(uint32_t abi_version,
                                BornoCandidateWorker **out_worker);
+/* Copies a borrowed, absolute UTF-8 bundle resource path (1..4096 bytes,
+ * no NUL). Only the worker attempts to read it. Invalid file/pack falls back
+ * to the authored seed without affecting typing. */
+int32_t borno_candidates_create_pack(uint32_t abi_version, BornoBytes path,
+                                    BornoCandidateWorker **out_worker);
 void borno_candidates_destroy(BornoCandidateWorker *worker);
 int32_t borno_candidates_submit(BornoCandidateWorker *worker,
                                const BornoSession *session,
                                BornoCandidateToken token);
+/* A separate preference generation preserves the original token layout. */
+int32_t borno_candidates_submit_settings(BornoCandidateWorker *worker,
+                                        const BornoSession *session,
+                                        BornoCandidateToken token,
+                                        uint64_t settings_generation);
+uint64_t borno_candidates_result_settings(const BornoCandidateResult *results);
 void borno_candidates_invalidate(BornoCandidateWorker *worker);
 BornoCandidateResult *borno_candidates_take(BornoCandidateWorker *worker);
 BornoCandidateToken borno_candidates_token(const BornoCandidateResult *results);

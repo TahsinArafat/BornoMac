@@ -46,6 +46,7 @@ fn demo(args: &[String]) -> io::Result<()> {
                                         MatchKind::Literal => "typed",
                                         MatchKind::ExactReading => "spelling",
                                         MatchKind::Completion => "completion",
+                                        MatchKind::WrittenPrefix => "spelling-prefix",
                                     };
                                     writeln!(output, "  {}. {} ({kind})", i + 1, option.text)?;
                                 }

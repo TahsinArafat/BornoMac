@@ -1,139 +1,52 @@
 # Borno
 
-**Native development build for Apple Silicon (0.3.2).** Borno is an offline Bengali keyboard for Apple Silicon. Swift handles macOS text input through InputMethodKit; an original Rust reducer handles phonetics. Word suggestions use a small offline sample vocabulary. No network, clipboard access, global key monitor, dependency download, or separate daemon is required.
+**Borno 0.4.0 release candidate, Apple Silicon.** An offline Bangla keyboard for macOS. Swift uses Apple's InputMethodKit; the Rust engine handles layout rules and offline suggestions. It does not capture global keys, read your documents, learn from typing, or send anything over the network.
 
-Borno's macOS controller uses the same phonetic profile as the standalone Rust CLI.
-See [CORE.md](CORE.md) for more examples and known layout differences.
-See [offline suggestions](SUGGESTIONS.md) for the candidate behavior,
-provenance, developer CLI, and measured engine performance.
+**Local candidate:** `build/releases/0.4.0-rc.1/Borno.app`, also `build/latest/Borno.app`.
+**ZIP:** `build/releases/0.4.0-rc.1/Borno-0.4.0-rc.1-arm64.zip`.
+**Rollback:** `build/releases/0.3.2/Borno.app` (or your saved installed copy).
+Building or unpacking does not install, enable or select an input source.
 
-## Build and verify
+## Install or try an update yourself
 
-**Latest verified build:** `build/releases/0.3.2/Borno.app` (also `build/latest/Borno.app`).
-**Rollback build:** `build/releases/0.3.1/Borno.app` (Git tag `v0.3.1`).
-The installed source is not updated by building.
+1. Use the local signed app above. From Finder, use **Go → Go to Folder** and enter `~/Library/Input Methods/`. If adding Borno for the first time, create that folder if necessary. Do not install two copies in both user and system Input Methods folders.
+2. For an update, first choose **ABC** or another known input source. Move the previous **Borno.app** to your own backup folder outside **Input Methods**; do not lose your working copy. Copy the new **Borno.app** into `~/Library/Input Methods/`. Confirm in Finder **Get Info** that it shows **0.4.0**.
+3. To enable, open **System Settings → Keyboard → Text Input → Edit**, add **Borno** under Bengali, and choose it in the macOS input menu. If the keyboard doesn't appear or the old process still runs, save your work, sign out and back in, then retry. [Apple DTS documents the new-input-source discovery limitation](https://developer.apple.com/forums/thread/775526). These steps are manual; the build never writes Input Sources preferences.
+4. To roll back, choose **ABC**, move only the candidate copy out, and copy your backed-up **Borno.app** (or the 0.3.2 archive) back to the same place. Again sign out and back in if macOS retains the previous process. To remove Borno instead, switch away, remove Borno in Keyboard Settings, and remove only the copy you installed.
 
-On an Apple Silicon Mac with Xcode Command Line Tools and stable Rust (1.85 or newer):
+This is an arm64, **locally ad-hoc-signed test build**, not a Developer ID/notarized public download. Do not bypass Gatekeeper, strip quarantine, or grant extra system permissions to run it. If macOS blocks an externally transferred copy, build from this checkout on the Mac instead. The deployment target is macOS 13.0; suitability with every supported release is not yet established.
 
+## Type a quick example
+
+From the macOS input menu, select **Borno**, then **Typing layout** or **Borno Preferences…**. The checked layout and **Show offline suggestions in composing layouts** are saved only in Borno. Switching layouts preserves the current word's literal spelling on its owning client before the next typed key. It does not move composing text between fields.
+
+| Layout | Type these synthetic keys | Expected |
+| --- | --- | --- |
+| Borno Phonetic | `ami bangla likhi.` then Space | আমি বাংলা লিখি। then one space |
+| Avro Phonetic (iAvro) | `ngO` then Return | ঙ্গো |
+| Khipro Classic | `baxla` then Return | বাংলা |
+| National (Jatiya, XKB) | physical `fhQVh` | বাংলা |
+| Probhat (XKB) | physical `baLla` | বাংলা |
+| Latin · macOS pass-through | `abc` | the host's normal Latin text |
+
+Uppercase in the positional examples means hold **Shift** for that key. National Right Option + **4** gives **৳**; Probhat Right Option + **R** gives **₹**, when macOS supplies that key's right-side modifier. Read [layouts and sources](LAYOUTS.md) for exact variants and known differences.
+
+In a blank TextEdit document, choose Borno Phonetic and pause after `bhalo`. The typed **ভাল** stays first. Press **Down** to highlight **ভালো**, then **Return** to apply it. Without a deliberate selection, **Return** and **Space** keep what you typed. **Escape** dismisses a selected candidate before a second Escape cancels preedit; **Tab** and shortcuts are not candidate acceptance keys. If there is only reliable caret geometry but no independently owned mark, the panel is literal-only. If both are unavailable, text still works but no panel is shown. [How suggestions work](SUGGESTIONS.md).
+
+### Manual candidate checklist
+
+In TextEdit, try two new blank documents or fields, not personal text. Type `ami` immediately after selecting Borno, try two words with Space, Backspace before committing, press Escape, and switch fields mid-word. Repeat on the bundled [blank typing fixture](tests/browser/blank-typing.html) in Safari/Chrome and a fresh untitled file in VS Code. Check the checkmark, preferences after reopening, and one explicit alternate commit. This tests actual OS source activation; the build’s controller fixture does not.
+
+For an issue, the Input menu → **Test diagnostics** can record a short, optional trace while you type synthetic words. Start **45-Second Test Diagnostics**, reproduce, then **Stop and View Test Diagnostics…**, and clear it when done. It is off by default and stays in memory for at most three minutes. It records only fixed lifecycle/disposition labels with 100 ms timing buckets (cap 256 rows); no text, keys, documents, titles, apps, ranges, logs, or clipboard. It stops before secure-input events. It cannot see keys routed elsewhere by macOS before Borno receives a callback.
+
+## Developer build
+
+On an Apple Silicon Mac with Xcode Command Line Tools, Rust 1.85 or later, and Python 3.9 or later:
 ```sh
-make BUILD="$PWD/build/borno-0.3.2" verify
+make BUILD="$PWD/build/borno-0.4.0" verify
 ```
+This verifies rustfmt/clippy, the Rust workspace, C bridge, test generators, source/resources and arm64 bundle signature. Synthetic AppKit IMK peers exercise switching, layout insertions, opt-in diagnostics, safe candidate selection, and settings; the real IMK listener starts under a separate smoke identity. Offline light and dark previews do not verify VoiceOver or real routing on an installed 0.4.0 input source. No installer or public signing certificates are used. To assemble a new local archive after verification, run the same command with target `package-local`; an existing release directory is never overwritten. `make bench-bridge` is a synthetic Rust/Swift ABI warm benchmark, not production typing latency.
 
-The Rust arm64 target is `aarch64-apple-darwin` (native toolchain default). The build reports the architecture, links against Apple frameworks, ad-hoc signs the development app and verifies the signature. It installs nothing. The command places the compiled app under the selected build directory. The current minimum deployment target is 13.0, not a compatibility claim for that untested macOS version. Intermediate outputs stay in `build/`.
+### Included notices and matching source
 
-| Command | Purpose |
-| --- | --- |
-| `make app` | Rebuild and locally sign the arm64 app. |
-| `make core-test` | Run deterministic Rust transliteration, editing and isolation tests. |
-| `make ffi-test` | Compile the real C header and exercise the linked Rust static library. |
-| `make controller-test` | Drive the production controller with synthetic keys and independent IMK clients backed by actual AppKit text views; no user document or keyboard settings are touched. |
-| `make smoke` | Start the compiled app's real IMK server in an isolated test bundle, check it starts and exit. This does not enable or select an input source. |
-| `make bench-bridge` | Measure a synthetic warmed key path through Rust and the Swift ABI wrapper. This excludes host IPC and rendering and is not an interactive typing benchmark. |
-
-## Type in Borno
-
-| Synthetic keys | Expected result |
-| --- | --- |
-| `ami bangla likhi.` then Space | আমি বাংলা লিখি। followed by one space. |
-| `borrNo 12.34` then Return | বর্ণ ১২.৩৪ without adding a Return/newline during composition. |
-| `k`, then `h`, then Backspace | ক → খ → ক. Editing changes raw phonetic keys before commit. |
-| `Borno\\ ebong bangla` then Return | Borno এবং বাংলা. Two trailing backslashes preserve the current Latin run. Switch to ABC for continuous English. |
-| Escape | Removes a verified current preedit; no host text is deleted on an unknown selection. |
-| Switch fields or apps | Old and new fields do not share a Rust draft. A host-finalized word is not replayed. |
-
-The keyboard has contextual vowels, common conjuncts, reph, explicit hasanta
-and joiners, and Bengali digits and punctuation. It is not a claim of full
-Borno/Avro parity. A normal selection in the current field can be replaced
-with Bengali when the host confirms there is no foreign mark. The keyboard bypasses
-composition when macOS reports Secure Event Input; that public signal can
-apply beyond the current field.
-
-## Try the word suggestions
-
-In a blank TextEdit document, type `bhalo` and pause. **ভাল** is what you
-typed; **ভালো** should appear as the first alternate. Press **Down**, then
-**Return** to apply the highlighted alternate. Ordinary **Return** and
-**Space** still commit the typed spelling. **Escape** first closes an active
-candidate selection without changing the draft; press it again to cancel
-the draft. Tab, Left/Right and shortcuts are not repurposed. A word with
-no alternate still gets a **Phonetic preview** row. Try `xyzz` as a synthetic
-no-match example. If a host supplies a verified caret but no mark range,
-Borno shows the typed row only. When it gives Borno neither a trustworthy
-mark nor caret, no panel is shown. Within the same verified word the panel
-keeps its position while ranking catches up; old alternatives cannot be
-selected. The line-rectangle fallback uses an inline-session index rather
-than a document offset.
-
-The app and input-source artwork use Bengali **ব** (U+09AC), the letter
-mapped by `b` in the [official Borno layout](https://borno.codepotro.com/docs/guide/layout-borno.html).
-The icon is newly composed from that letter, not a copy of Codepotro artwork.
-
-## Optional test diagnostics
-
-Off by default. For a source-switch test in a new blank document, select
-Borno, open macOS’s input-source menu, then choose **Start 45-Second Test
-Diagnostics**. Switch to ABC and back and type only synthetic words such as
-`ami` or `bhalo`. Back in Borno’s input menu, choose **Stop and View Test
-Diagnostics** (or **View Test Diagnostics** if it stopped automatically).
-Use **Clear Test Diagnostics** when finished.
-
-A `key-delivered` row tells you this IME received a callback. Its nearby
-`key-consumed` or `key-passed-through` row shows the outcome; activation and
-preview labels help identify which stage failed. An event routed elsewhere
-before the callback cannot appear. The capture is limited to 45 seconds or
-256 rows, uses 100 ms relative time buckets, automatically disappears from
-memory after three minutes, and stops before observing any secure keys.
-No key values, text, transliterations, app/document identifiers, paths, or
-clipboard data are captured. Nothing is saved to disk, sent to Console,
-uploaded, or automatically copied. The capture uses the normal IMK callback,
-not any global hook. Only share the report if you choose to.
-
-## Install in a test account
-
-1. If testing an update, switch to another input source first. Copy the chosen
-   signed `Borno.app` build to `~/Library/Input Methods/`. Building,
-   signing, or launching the bundle on its own does not enable it.
-2. In **System Settings → Keyboard → Text Input → Edit**, add **Borno**
-   under Bengali and choose it from the input menu. If it is not listed after
-   copying, or you still see the previous build after swapping it, save your
-   work, sign out of macOS and back in, then retry.
-   [Apple DTS confirms this discovery limitation for new input sources](https://developer.apple.com/forums/thread/775526).
-3. In a new blank TextEdit document type the synthetic examples above. Test
-   two separate documents or fields, then select ABC and confirm typing
-   returns to Latin. For Safari or Chrome, open the local
-   [blank typing fixture](tests/browser/blank-typing.html), and try the two
-   fields and the editable region. In VS Code, use a fresh untitled tab.
-   Type only synthetic text: `ami bangla likhi.`, two consecutive words,
-   Backspace, Escape, Return, and then change focus mid-word. Do not type
-   private content in a test. These app-level checks are not run by make.
-
-The keyboard has a fresh source/bundle ID, `org.borno.inputmethod.Borno`.
-It will appear separately from the earlier prototype if both are installed.
-Nothing automatically migrates or removes the earlier source. To remove
-this test build, select another input source, remove **Borno** from the
-list, and remove only the **Borno.app** copy you installed.
-
-For a source-switch check, use a blank document: type `ami` in Borno,
-switch to ABC and back, then immediately type `ba`. The native harness
-covers a stale prior mark (0.3.1), senderless activation when IMK has already
-bound the new client (0.3.2), and a key delivered while the host answers an
-asynchronous panel geometry request (0.3.2). Borno cannot change keys macOS
-routes to ABC before the switch reaches the app. It does not use a global
-event monitor, read private documents, or require extra permissions.
-
-The automated suite reproduces the older one-character fallback, delayed
-AppKit marks during typing and after Space or Escape, and first keys after
-same-client reactivation. The controller checks bounded
-histories of exact UTF-16 widths at the same client and anchor. It allows a
-just-retired mark report only with a matching next caret, and refuses
-unrelated ranges or selections. The fixture uses actual AppKit text views
-and synthetic IMK clients, not your keystrokes. The isolated server smoke
-does not register a system input source. The native fixture verifies both
-candidate commit paths and offscreen light and dark renders. A real
-installation, the input-menu icon at runtime, VoiceOver, and physical
-TextEdit/browser/VS Code checks for 0.3.2 are still outstanding. An AppKit
-host with the installed 0.3.1 selected returned Latin for synthetic events;
-the test did not establish whether InputMethodKit called Borno for them. The local bundle is
-ad-hoc signed and is not a notarized release.
-
-See [the architecture](ARCHITECTURE.md) for later milestones, privacy, benchmarks, and reference provenance. This milestone uses independently written code and shared spelling examples as behavior checks. None of the reference projects' code, rules tables, binaries, images or dictionaries is bundled.
+See `Borno.app/Contents/Resources/Notices/` for the Khipro MIT and XKB terms and the Avro MPL-1.1 notices. The exact unmodified Avro input data, generated table, generator and relevant Rust matcher are at `Notices/Avro/corresponding-source/` within the app; no Windows or iAvro installer or dictionary is bundled. `Contents/Resources/Lexicon/` contains only the CC0 dictionary pack, its provenance notice and checksum manifest. For release notes see [RELEASE-0.4.0-rc.1.md](RELEASE-0.4.0-rc.1.md); for the original design see [ARCHITECTURE.md](ARCHITECTURE.md).

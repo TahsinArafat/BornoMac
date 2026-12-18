@@ -246,3 +246,29 @@ fn agrees_with_exhaustive_sorted_oracle_on_large_skewed_corpus() {
     }
     assert_eq!(query_count.get(), 156);
 }
+
+#[test]
+fn written_prefixes_share_ids_keep_literal_and_never_treat_avro_keys_as_borno() {
+    let lex = Lexicon::from_tsv_with_written(
+        7,
+        "bangla\tবাংলাদেশ\t30\nexotic\tবাংলাদেশের\t70\nsame\tবাংলা\t99\nother\tবাড়িতে\t88\n\
+         altern\tপান\t111\nbari\tবাড়ি\t70\nbon\tবোন\t45",
+    )
+    .unwrap();
+    assert_eq!(lex.word_count(), 7);
+    assert_eq!(lex.reading_count(), 7);
+    let a = run(&lex, "bangla", "বাংলা");
+    assert_eq!(words(&a), ["বাংলা", "বাংলাদেশ", "বাংলাদেশের"]);
+    assert_eq!(a.options()[1].kind, MatchKind::ExactReading);
+    assert_eq!(a.options()[2].kind, MatchKind::WrittenPrefix);
+    let id = a.id();
+    let written = lex.suggest(&Query::written(id, "বাংলা").unwrap()).unwrap();
+    assert_eq!(words(&written), ["বাংলা", "বাংলাদেশের", "বাংলাদেশ"]);
+    assert_eq!(a.options()[1].id, written.options()[2].id);
+    assert_eq!(
+        words(&lex.suggest(&Query::written(id, "বাড়ি").unwrap()).unwrap()),
+        ["বাড়ি", "বাড়িতে"]
+    );
+    assert!(Query::written(id, "বাংলাa").is_err());
+    assert!(Query::written(id, "🙂").is_err());
+}

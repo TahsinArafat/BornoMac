@@ -1016,7 +1016,7 @@ do {
     audit.clear()
     let rig = Rig("fixture label not written into diagnostics", prefix: "SyntheticPrefix")
     rig.client.candidateRect = syntheticCaret
-    let commands = rig.controller.menu()!
+    let commands = rig.controller.menu()!.item(withTitle: "Test diagnostics")!.submenu!
     check(commands.items[0].isEnabled && !commands.items[1].isEnabled, "input menu starts off by default")
     let invoked = NSApplication.shared.sendAction(commands.items[0].action!, to: rig.controller, from: nil)
     check(invoked && audit.recording, "the actual input-menu selector opts into diagnostics")
@@ -1038,4 +1038,163 @@ do {
     check(audit.report() == nil, "clear removes the report from memory")
 }
 
+
+do {
+    let pref = BornoPreferences.shared
+    defer { pref.setLayout(.borno); pref.setSuggestions(true) }
+    let old = Rig("keep old client and draft")
+    old.client.candidateRect = syntheticCaret
+    old.type("bhalo")
+    check(pendingOptions(old) != nil, "existing layout ranks before switch")
+    let menu = old.controller.menu()!
+    let layouts = menu.item(withTitle: "Typing layout")!.submenu!
+    check(menu.items[0].submenu === layouts && menu.items[1].title == "Borno Preferences…",
+          "frequently used layout and preferences precede diagnostics")
+    check(layouts.items.count == 6 && layouts.items.filter { $0.state == .on }.map(\.title) == [BornoLayout.borno.title],
+          "exactly one checked mode, six distinct labels")
+    let avro = layouts.item(withTitle: BornoLayout.avro.title)!
+    check(NSApplication.shared.sendAction(avro.action!, to: old.controller, from: nil),
+          "use the actual Avro input-menu action")
+    check(pref.snapshot.layout == .avro && old.client.inserts == 0 && old.shown == "ভাল",
+          "a settings command changes no host text")
+    check(BornoCandidateService.shared.testSnapshot(for: old.controller) == nil, "settings revoke an old row")
+    old.type("ngO")
+    check(old.client.inserts == 1 && old.client.view.string == "ভালঙ্গো" && old.shown == "ঙ্গো",
+          "owning next key finalizes old draft once and starts independent Avro")
+    check(old.key("\r", code: enter), "Avro Return commits its raw spelling")
+    let later = Rig("Khipro new client")
+    pref.setLayout(.khiproClassic)
+    later.type("baxla")
+    check(later.key("\r", code: enter) && later.client.view.string == "বাংলা", "Khipro native word")
+    check(old.client.view.string == "ভালঙ্গো", "new controller never changes old client")
+    later.type("ami")
+    pref.setLayout(.latin)
+    check(!later.key("Q") && later.client.view.string == "বাংলাআমি"
+          && later.client.inserts == 2 && later.shown.isEmpty, "Latin commits own prior draft then passes key through")
+    check(!later.key("x", mods: [.command]), "host shortcuts stay with the host")
+}
+
+do {
+    let pref = BornoPreferences.shared
+    defer { pref.setLayout(.borno) }
+    let rig = Rig("fixed layouts use physical ANSI")
+    pref.setLayout(.national)
+    let right = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40)
+    let left = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
+    for (code, flags) in [
+        (kVK_ANSI_F, NSEvent.ModifierFlags()), (kVK_ANSI_H, .init()),
+        (kVK_ANSI_Q, .shift), (kVK_ANSI_V, .shift), (kVK_ANSI_H, .init()),
+    ] {
+        check(rig.key("a", code: UInt16(code), mods: flags), "National key follows physical key and Shift, not characters")
+    }
+    check(rig.client.view.string == "বাংলা" && rig.shown.isEmpty, "National five direct Unicode inserts")
+    check(rig.key("x", code: UInt16(kVK_ANSI_4), mods: right), "National Right Option level reached")
+    check(rig.client.view.string == "বাংলা৳", "National Right Option+4 is taka")
+    check(!rig.key("x", code: UInt16(kVK_ANSI_4), mods: left)
+          && !rig.key("x", code: UInt16(kVK_ANSI_4), mods: [.option])
+          && !rig.key("x", code: UInt16(kVK_ANSI_F), mods: [.command])
+          && !rig.key("x", code: UInt16(kVK_ANSI_F), mods: [.control])
+          && !rig.key("x", code: UInt16(kVK_JIS_Yen)), "other modifiers, shortcuts and extra keys pass through")
+    pref.setLayout(.probhat)
+    for (code, flags) in [
+        (kVK_ANSI_B, NSEvent.ModifierFlags()), (kVK_ANSI_A, .init()),
+        (kVK_ANSI_L, .shift), (kVK_ANSI_L, .init()), (kVK_ANSI_A, .init()),
+    ] {
+        check(rig.key("x", code: UInt16(code), mods: flags), "Probhat key follows physical position")
+    }
+    check(rig.key("x", code: UInt16(kVK_ANSI_R), mods: right), "Probhat positional rupee")
+    check(rig.client.view.string == "বাংলা৳বাংলা₹" && rig.shown.isEmpty, "Probhat is distinct from National")
+    check(BornoCandidateService.shared.testSnapshot(for: rig.controller) == nil, "no panel for committed fixed layout")
+    check(!rig.key(" ", code: UInt16(kVK_Space)) && !rig.key("\r", code: enter), "fixed layout leaves host controls alone")
+}
+
+do {
+    let defaultsName = "org.borno.preferences.synthetic." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: defaultsName) else { fatalError("test preference suite") }
+    defer { defaults.removePersistentDomain(forName: defaultsName) }
+    let settings = BornoPreferences(defaults: defaults)
+    check(settings.snapshot.layout == .borno && settings.snapshot.suggestions, "unset defaults are Borno and suggestions on")
+    let before = settings.snapshot.generation
+    settings.setLayout(.probhat)
+    settings.setSuggestions(false)
+    check(settings.snapshot.generation == before + 2, "two changes advance distinct generations")
+    let reloaded = BornoPreferences(defaults: UserDefaults(suiteName: defaultsName))
+    check(reloaded.snapshot.layout == .probhat && !reloaded.snapshot.suggestions,
+          "saved preference values reload in a new instance on the isolated app domain")
+    defaults.set(-5, forKey: "borno.layout.v1")
+    defaults.set("malformed", forKey: "borno.suggestions.v1")
+    let malformed = BornoPreferences(defaults: defaults)
+    check(malformed.snapshot.layout == .borno && malformed.snapshot.suggestions, "invalid saved values use safe defaults")
+    if let path = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"] {
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        for (name, theme) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            guard let appearance = NSAppearance(named: theme) else { fatalError("test appearance") }
+            var png: Data?
+            appearance.performAsCurrentDrawingAppearance {
+                let rect = NSRect(x: 0, y: 0, width: 475, height: 220)
+                let panel = NSPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
+                                    backing: .buffered, defer: false)
+                panel.appearance = appearance
+                let view = reloaded.content(frame: rect)
+                panel.contentView = view
+                view.wantsLayer = true
+                view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+                view.layoutSubtreeIfNeeded()
+                let chooser = view.subviews.compactMap { $0 as? NSPopUpButton }.first!
+                let toggle = view.subviews.compactMap { $0 as? NSButton }
+                    .first { $0.title.hasPrefix("Show offline suggestions") }!
+                check(chooser.selectedItem?.title == BornoLayout.probhat.title && toggle.state == .off
+                      && chooser.nextKeyView === toggle && toggle.nextKeyView === chooser,
+                      "native preference controls are labelled, selected and linked for keyboard navigation")
+                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+                else { fatalError("preference bitmap unavailable") }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                png = bitmap.representation(using: .png, properties: [:])
+                panel.orderOut(nil)
+            }
+            guard let png else { fatalError("preference PNG unavailable") }
+            try png.write(to: directory.appendingPathComponent("preferences-\(name).png"))
+        }
+        print("PASS offscreen native preferences: light and dark")
+    }
+}
+
+if let pack = ProcessInfo.processInfo.environment["BORNO_TEST_PACK"] {
+    let service = BornoCandidateService.shared
+    let pref = BornoPreferences.shared
+    service.testUsePack(pack)
+    defer { service.testUsePack(nil); pref.setLayout(.borno); pref.setSuggestions(true) }
+    let slow = Rig("packaged cold pack and delayed readiness")
+    slow.client.candidateRect = syntheticCaret
+    service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 0.26
+    slow.type("bangla")
+    check(slow.shown == "বাংলা" && pendingOptions(slow, atLeast: 1, timeout: 0.19)?.0 == ["বাংলা"],
+          "literal row appears before an intentionally delayed background pack result")
+    let words = pendingOptions(slow, timeout: 2.6)?.0 ?? []
+    check(words.first == "বাংলা" && words.contains("বাংলাদেশের"), "real packaged pack promotes more than 240 ms later without typing")
+    check(slow.key("\r", code: enter) && slow.client.view.string == "বাংলা", "raw result still wins ordinary Return")
+    for (layout, raw) in [(BornoLayout.avro, "bangla"), (.khiproClassic, "baxla")] {
+        pref.setLayout(layout)
+        let rig = Rig("written suggestions \(layout.title)")
+        rig.client.candidateRect = syntheticCaret
+        rig.type(raw)
+        check(rig.shown == "বাংলা", "own profile publishes the literal")
+        let words = pendingOptions(rig, timeout: 2)?.0 ?? []
+        check(words.first == "বাংলা" && words.contains("বাংলাদেশের"),
+              "Avro/Khipro search the written Bengali spelling, not raw Borno keys")
+        check(rig.key("\r", code: enter) && rig.client.view.string == "বাংলা", "no automatic spelling change")
+    }
+    pref.setLayout(.borno)
+    let stale = Rig("settings invalidation of a cold result")
+    stale.client.candidateRect = syntheticCaret
+    service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 0.25
+    stale.type("bangla")
+    check(pendingOptions(stale, atLeast: 1, timeout: 0.20) != nil, "typed preview before disabling suggestions")
+    pref.setSuggestions(false)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.30))
+    check(service.testSnapshot(for: stale.controller) == nil && stale.shown == "বাংলা",
+          "disabling suggestions revokes pending results without editing current draft")
+    check(stale.key("\r", code: enter) && stale.client.view.string == "বাংলা", "settings preserve ordinary commits")
+    service.testDeferReceiveUntil = 0
+}
 print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

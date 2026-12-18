@@ -1,7 +1,7 @@
 use borno_core::{transliterate_with_profile, Profile};
 use std::io::{self, Read, Write};
 
-const HELP: &str = "Usage: borno-core [--host-keys | --literal] [--] [TEXT ...]\n\
+const HELP: &str = "Usage: borno-core [--layout borno|avro|khipro|national|probhat|latin | --host-keys | --literal] [--] [TEXT ...]\n\
                     Without TEXT, reads UTF-8 from standard input.\n\
                     Default: standalone Borno rules. Use --literal for unchanged text.\n";
 
@@ -24,6 +24,24 @@ fn main() -> io::Result<()> {
         Some("--literal") => {
             args.next();
             Mode::Literal
+        }
+        Some("--layout") => {
+            args.next();
+            let profile = match args.next().as_deref() {
+                Some("borno") => Profile::Borno,
+                Some("avro") => Profile::Avro,
+                Some("khipro") => Profile::KhiproClassic,
+                Some("national") => Profile::National,
+                Some("probhat") => Profile::Probhat,
+                Some("latin") => Profile::Latin,
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "unknown or missing layout",
+                    ))
+                }
+            };
+            Mode::Phonetic(profile)
         }
         Some(option) if option.starts_with("--") && option != "--" => {
             return Err(io::Error::new(

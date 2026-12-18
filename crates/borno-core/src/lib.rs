@@ -3,6 +3,9 @@
 //! The standalone, offline Borno engine. Pure functions and independent
 //! sessions; no dictionaries, OS calls, global settings or I/O.
 
+mod avro;
+mod fixed;
+mod khipro;
 mod phonetics;
 
 /// Raw-key cap per interactive composition. The bulk API has no word cap.
@@ -15,6 +18,50 @@ pub enum Profile {
     HostKeys,
     /// Standalone Borno profile: punctuation, digits and literal escape are live.
     Borno,
+    /// Classic iAvro-derived macOS rules, without the original dictionary.
+    Avro,
+    /// Pinned desktop Khipro Classic state machine.
+    KhiproClassic,
+    /// XKB National/Jatiya UTF-8 positional layers (not a BDS-2018 certification).
+    National,
+    /// XKB Probhat UTF-8 positional layers.
+    Probhat,
+    /// Pass through host text and editing keys. No composition.
+    Latin,
+}
+
+impl Profile {
+    pub fn is_fixed(self) -> bool {
+        matches!(self, Self::National | Self::Probhat)
+    }
+
+    fn accepts(self, byte: u8) -> bool {
+        match self {
+            Self::HostKeys | Self::Borno => phonetics::accepts(byte, self),
+            Self::Avro => avro::accepts(byte),
+            Self::KhiproClassic => khipro::accepts(byte),
+            Self::National | Self::Probhat | Self::Latin => false,
+        }
+    }
+
+    fn append(self, raw: &[u8], output: &mut String) {
+        if raw.is_empty() {
+            return;
+        }
+        match self {
+            Self::HostKeys | Self::Borno => phonetics::append(raw, self, output),
+            Self::Avro => avro::append(raw, output),
+            Self::KhiproClassic => khipro::append(raw, output),
+            Self::National | Self::Probhat | Self::Latin => {}
+        }
+    }
+
+    fn fixed_key(self, key: u8, shifted: bool, alt: bool) -> Option<&'static str> {
+        match self {
+            Self::National | Self::Probhat => fixed::map(key, shifted, alt, self == Self::Probhat),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,22 +79,62 @@ pub fn transliterate(text: &str) -> String {
 }
 
 pub fn transliterate_with_profile(text: &str, profile: Profile) -> String {
+    if profile == Profile::Latin {
+        return text.to_owned();
+    }
     let mut result = String::with_capacity(text.len());
+    if profile.is_fixed() {
+        // Terminal convenience only. The native IME uses PhysicalKey to
+        // distinguish the actual ANSI position from the OS character.
+        for ch in text.chars() {
+            let mapped = ch
+                .is_ascii()
+                .then(|| ansi_from_printable(ch as u8))
+                .and_then(|(key, shifted)| profile.fixed_key(key, shifted, false));
+            if let Some(mapped) = mapped {
+                result.push_str(mapped);
+            } else {
+                result.push(ch);
+            }
+        }
+        return result;
+    }
     let mut start = 0;
     for (at, ch) in text.char_indices() {
-        if !ch.is_ascii() || !phonetics::accepts(ch as u8, profile) {
-            phonetics::append(&text.as_bytes()[start..at], profile, &mut result);
+        if !ch.is_ascii() || !profile.accepts(ch as u8) {
+            profile.append(&text.as_bytes()[start..at], &mut result);
             result.push(ch);
             start = at + ch.len_utf8();
         }
     }
-    phonetics::append(&text.as_bytes()[start..], profile, &mut result);
+    profile.append(&text.as_bytes()[start..], &mut result);
     result
+}
+
+fn ansi_from_printable(byte: u8) -> (u8, bool) {
+    if byte.is_ascii_uppercase() {
+        return (byte.to_ascii_lowercase(), true);
+    }
+    let shifted = b"~!@#$%^&*()_+{}|:\"<>?";
+    let base = [
+        96, b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0', b'-', b'=', b'[', b']', 92,
+        b';', 39, b',', b'.', b'/',
+    ];
+    match shifted.iter().position(|&known| known == byte) {
+        Some(index) => (base[index], true),
+        None => (byte, false),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event<'a> {
     Text(&'a str),
+    /// Unshifted identity of a physical ANSI key plus modifier layer.
+    PhysicalKey {
+        key: u8,
+        shifted: bool,
+        alt: bool,
+    },
     Backspace,
     Escape,
     Enter,
@@ -110,6 +197,10 @@ impl Session {
         self.script
     }
 
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
     /// Explicit script choice. Callers must apply the returned one-time edit
     /// to the same client before sending another key. Latin keys thereafter
     /// pass through without entering the transliterator or an input buffer.
@@ -129,6 +220,15 @@ impl Session {
     pub fn step(&mut self, event: Event<'_>) -> Edit {
         match event {
             Event::Text(text) if self.script == Script::Bangla => self.text(text),
+            Event::PhysicalKey { key, shifted, alt } if self.script == Script::Bangla => {
+                if let Some(text) = self.profile.fixed_key(key, shifted, alt) {
+                    debug_assert!(self.raw.is_empty());
+                    self.advance();
+                    self.edit(Operation::Insert, true, text.to_owned())
+                } else {
+                    self.edit(Operation::None, false, String::new())
+                }
+            }
             Event::Backspace if !self.raw.is_empty() => {
                 self.raw.pop();
                 if self.raw.is_empty() {
@@ -147,7 +247,7 @@ impl Session {
 
     fn text(&mut self, text: &str) -> Edit {
         if let [key] = text.as_bytes() {
-            if phonetics::accepts(*key, self.profile) {
+            if self.profile.accepts(*key) {
                 if self.raw.len() < MAX_TOKENS {
                     self.raw.push(*key);
                     return self.mark();
@@ -155,7 +255,7 @@ impl Session {
                 // One bounded host mutation: finish the old buffer and include
                 // the new key as a fresh, independent transliteration.
                 let mut fresh = String::new();
-                phonetics::append(&[*key], self.profile, &mut fresh);
+                self.profile.append(&[*key], &mut fresh);
                 return self.finish(Operation::Insert, true, &fresh);
             }
         }
@@ -174,7 +274,7 @@ impl Session {
     fn mark(&mut self) -> Edit {
         let was_visible = !self.display.is_empty();
         self.display.clear();
-        phonetics::append(&self.raw, self.profile, &mut self.display);
+        self.profile.append(&self.raw, &mut self.display);
         let kind = match (was_visible, self.display.is_empty()) {
             (_, false) => Operation::Mark,
             (true, true) => Operation::ClearMark,

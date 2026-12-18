@@ -19,6 +19,7 @@ pub(crate) fn accepts(byte: u8, profile: Profile) -> bool {
                     b'.' | b',' | b':' | b'^' | b'`' | b'\\' | b'/' | b'$' | b'%'
                 )
         }
+        _ => false,
     }
 }
 

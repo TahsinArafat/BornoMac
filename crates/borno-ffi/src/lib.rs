@@ -96,6 +96,11 @@ unsafe extern "C" fn borno_session_create_profile(
     let profile = match profile {
         0 => Profile::HostKeys,
         1 => Profile::Borno,
+        2 => Profile::Avro,
+        3 => Profile::KhiproClassic,
+        4 => Profile::National,
+        5 => Profile::Probhat,
+        6 => Profile::Latin,
         _ => return INVALID,
     };
     match catch_unwind(|| {
@@ -170,7 +175,7 @@ unsafe extern "C" fn borno_session_step(
     if input.text.len > MAX_EVENT_BYTES {
         return LIMIT;
     }
-    if input.kind != 1 && input.text.len != 0 {
+    if !matches!(input.kind, 1 | 7) && input.text.len != 0 {
         return INVALID;
     }
     let bytes = if input.text.len == 0 {
@@ -189,6 +194,20 @@ unsafe extern "C" fn borno_session_step(
         4 => Event::Enter,
         5 => Event::Finalize,
         6 => Event::Reset,
+        7 => match bytes {
+            [key, layer @ b'0'..=b'3']
+                if key.is_ascii_lowercase()
+                    || key.is_ascii_digit()
+                    || b"`-=[]\\;',./".contains(key) =>
+            {
+                Event::PhysicalKey {
+                    key: *key,
+                    shifted: (layer - b'0') & 1 != 0,
+                    alt: (layer - b'0') & 2 != 0,
+                }
+            }
+            _ => return INVALID,
+        },
         _ => return INVALID,
     };
     match catch_unwind(AssertUnwindSafe(|| pack_edit(handle.session.step(event)))) {

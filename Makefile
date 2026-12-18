@@ -8,18 +8,21 @@ LIB := $(RUST_BUILD)/$(RUST_TARGET)/release/libborno_ffi.a
 APP := $(BUILD)/Borno.app
 APP_BIN := $(APP)/Contents/MacOS/Borno
 ICONS := $(BUILD)/icons
+PACK := data/bn/borno-bn-v1.tsv
+NOTICES := $(APP)/Contents/Resources/Notices
+AVRO_SOURCE := $(NOTICES)/Avro/corresponding-source
 SMOKE_APP := $(BUILD)/smoke/BornoSmoke.app
 SMOKE_BIN := $(SMOKE_APP)/Contents/MacOS/Borno
 SMOKE_ID := org.borno.inputmethod.Borno.Smoke
 SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macos$(MACOS_MIN) \
 	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
-CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift
+CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons
+.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local
 all: app
-app: icons
+app: icons pack-check resources
 	test "$$(uname -m)" = arm64
 	mkdir -p "$(APP)/Contents/MacOS" "$(BUILD)/swift-cache"
 	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) cargo build $(CARGO_FLAGS) --target $(RUST_TARGET) --release -p borno-ffi
@@ -32,6 +35,29 @@ app: icons
 	codesign --verify --strict "$(APP)"
 	@test "$$(lipo -archs "$(APP_BIN)")" = arm64
 	@echo "Native build: $(APP)"
+
+pack-check:
+	python3 tools/verify_release.py
+	python3 tools/layouts/compile_avro.py --check
+	python3 crates/borno-core/data/khipro/compile.py --check
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/dictionary/test_build.py
+
+resources:
+	mkdir -p "$(APP)/Contents/Resources/Lexicon" "$(NOTICES)/Khipro" "$(NOTICES)/XKB" \
+		"$(AVRO_SOURCE)/crates/borno-core/data/avro" "$(AVRO_SOURCE)/crates/borno-core/src/avro" \
+		"$(AVRO_SOURCE)/tools/layouts"
+	cp "$(PACK)" data/bn/borno-bn-v1.json data/bn/NOTICE.md "$(APP)/Contents/Resources/Lexicon/"
+	cp crates/borno-core/data/khipro/bn-khipro.mim crates/borno-core/data/khipro/NOTICE.md "$(NOTICES)/Khipro/"
+	cp crates/borno-core/data/fixed/PROVENANCE.md crates/borno-core/data/fixed/XKB-COPYING.txt "$(NOTICES)/XKB/"
+	cp crates/borno-core/data/avro/NOTICE.md crates/borno-core/data/avro/MPL-1.1.txt \
+		crates/borno-core/data/avro/UPSTREAM-LICENSE.md "$(NOTICES)/Avro/"
+	cp crates/borno-core/data/avro/data.json crates/borno-core/data/avro/NOTICE.md \
+		crates/borno-core/data/avro/MPL-1.1.txt crates/borno-core/data/avro/UPSTREAM-LICENSE.md \
+		"$(AVRO_SOURCE)/crates/borno-core/data/avro/"
+	cp crates/borno-core/src/avro.rs "$(AVRO_SOURCE)/crates/borno-core/src/"
+	cp crates/borno-core/src/avro/table.rs "$(AVRO_SOURCE)/crates/borno-core/src/avro/"
+	cp tools/layouts/compile_avro.py "$(AVRO_SOURCE)/tools/layouts/"
+	python3 "$(AVRO_SOURCE)/tools/layouts/compile_avro.py" --check
 
 icons:
 	mkdir -p "$(ICONS)"
@@ -49,16 +75,17 @@ core-test:
 
 ffi-test: app
 	xcrun clang -std=c17 -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I include tests/ffi_test.c "$(LIB)" -o "$(BUILD)/ffi_test"
-	"$(BUILD)/ffi_test"
+	"$(BUILD)/ffi_test" "$(APP)/Contents/Resources/Lexicon/borno-bn-v1.tsv"
 
 controller-test: app
 	xcrun swiftc $(SWIFT_COMMON) -DBORNO_TESTING -module-name BornoChecks $(CONTROLLER) tests/native/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/controller_test"
-	BORNO_PREVIEW_DIRECTORY="$(BUILD)/previews" "$(BUILD)/controller_test"
+	BORNO_PREVIEW_DIRECTORY="$(BUILD)/previews" \
+		BORNO_TEST_PACK="$(APP)/Contents/Resources/Lexicon/borno-bn-v1.tsv" "$(BUILD)/controller_test"
 
 smoke: app
 	mkdir -p "$(SMOKE_APP)/Contents/MacOS" "$(SMOKE_APP)/Contents/Resources"
 	cp "$(APP_BIN)" "$(SMOKE_BIN)"
-	cp "$(APP)/Contents/Resources/Borno.icns" "$(APP)/Contents/Resources/BornoMenu.tiff" "$(SMOKE_APP)/Contents/Resources/"
+	ditto "$(APP)/Contents/Resources" "$(SMOKE_APP)/Contents/Resources"
 	cp "$(APP)/Contents/Info.plist" "$(SMOKE_APP)/Contents/Info.plist"
 	plutil -replace CFBundleIdentifier -string "$(SMOKE_ID)" "$(SMOKE_APP)/Contents/Info.plist"
 	plutil -replace InputMethodConnectionName -string "$(SMOKE_ID)_Connection" "$(SMOKE_APP)/Contents/Info.plist"
@@ -76,3 +103,6 @@ verify: lint core-test ffi-test controller-test smoke fingerprint
 bench-bridge: app
 	xcrun swiftc $(SWIFT_COMMON) -module-name BornoBridgeBench $(CONTROLLER) tests/bridge/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/bridge_bench"
 	"$(BUILD)/bridge_bench"
+
+package-local: verify
+	sh tools/package_local.sh "$(BUILD)"

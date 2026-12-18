@@ -1,16 +1,19 @@
 #![forbid(unsafe_code)]
 
 //! Borno's optional offline suggestion index. No dependency on the reducer,
-//! native text clients, networking, the filesystem, or keyboard preferences.
+//! native text clients, networking or keyboard preferences. The optional pack
+//! reader is confined to the suggestion worker thread.
 
 use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap, fmt};
 
 mod worker;
 pub use worker::{Submit, SuggestionWorker};
 
-/// Development-only TSV sample. It is not linked into the current macOS app.
+/// Independently authored seed and the fallback if a pack is unavailable.
 pub const SEED_TSV: &str = include_str!("../data/seed.tsv");
 pub const SEED_REVISION: u64 = 1;
+/// A worker uses a single immutable index (or the seed fallback) until exit.
+pub const PACK_REVISION: u64 = 2;
 
 /// The raw candidate is option one; this is the total number including it.
 pub const MAX_OPTIONS: usize = 5;
@@ -36,7 +39,7 @@ pub struct QueryId {
 
 pub struct Query {
     id: QueryId,
-    reading: Box<str>,
+    reading: Option<Box<str>>,
     literal: Box<str>,
 }
 
@@ -59,7 +62,20 @@ impl Query {
         }
         Ok(Self {
             id,
-            reading: reading.into(),
+            reading: Some(reading.into()),
+            literal: literal.into(),
+        })
+    }
+
+    /// Snapshot of a composed Bengali spelling without reinterpreting the
+    /// raw keys as Borno phonetics (Avro/Khipro and explicit operators).
+    pub fn written(id: QueryId, literal: &str) -> Result<Self, QueryError> {
+        if !valid_word(literal) {
+            return Err(QueryError::Literal);
+        }
+        Ok(Self {
+            id,
+            reading: None,
             literal: literal.into(),
         })
     }
@@ -74,6 +90,7 @@ pub enum MatchKind {
     Literal,
     ExactReading,
     Completion,
+    WrittenPrefix,
 }
 
 /// Unique within a lexicon revision. Not a persistent cross-version learning ID.
@@ -162,13 +179,15 @@ struct Entry {
     weight: u16,
 }
 
-/// Immutable, case-sensitive reading index. Each range-tree node caches its
-/// best five distinct spellings. Even a one-letter query with 100,000 matches
-/// does not scan that bucket at search time.
+/// Immutable, case-sensitive ASCII readings and optionally Bengali spelling
+/// prefixes. A single range tree shares the same output strings and ranks
+/// the best five distinct spellings per node, without scanning broad buckets.
 pub struct Lexicon {
     revision: u64,
     words: Vec<Box<str>>,
     entries: Vec<Entry>,
+    reading_count: usize,
+    has_written: bool,
     base: usize,
     ranks: Vec<Top>,
 }
@@ -178,6 +197,16 @@ impl Lexicon {
     /// Empty lines and # comments are ignored. Duplicate readings for the same
     /// spelling combine by maximum weight, independent of file order.
     pub fn from_tsv(revision: u64, tsv: &str) -> Result<Self, BuildError> {
+        Self::build(revision, tsv, false)
+    }
+
+    /// Also index each accepted spelling under its canonical Bengali prefix.
+    /// This is a prefix, not a phonetic equivalence or error-correction claim.
+    pub fn from_tsv_with_written(revision: u64, tsv: &str) -> Result<Self, BuildError> {
+        Self::build(revision, tsv, true)
+    }
+
+    fn build(revision: u64, tsv: &str, has_written: bool) -> Result<Self, BuildError> {
         if tsv.len() > MAX_LEXICON_BYTES {
             return Err(BuildError {
                 kind: BuildErrorKind::TooLarge,
@@ -185,7 +214,7 @@ impl Lexicon {
             });
         }
 
-        let mut word_map = BTreeMap::<String, (&str, u32)>::new();
+        let mut word_map = BTreeMap::<String, (&str, u32, u16)>::new();
         let mut rows = Vec::new();
         for (at, line) in tsv.lines().enumerate() {
             if line.is_empty() || line.starts_with('#') {
@@ -218,12 +247,13 @@ impl Lexicon {
             let key = lookup_key(word).into_owned();
             // Use a deterministic authored spelling if canonically-equivalent
             // spellings differ. Never normalize text returned to the caller.
-            let preferred = &mut word_map.entry(key.clone()).or_insert((word, 0)).0;
+            let (preferred, _, max_weight) = word_map.entry(key.clone()).or_insert((word, 0, 0));
             *preferred = (*preferred).min(word);
+            *max_weight = (*max_weight).max(weight);
             rows.push((reading, key, weight));
         }
         let mut words = Vec::with_capacity(word_map.len());
-        for (preferred, id) in word_map.values_mut() {
+        for (preferred, id, _) in word_map.values_mut() {
             *id = u32::try_from(words.len()).expect("bounded by MAX_ROWS");
             words.push(Box::from(*preferred));
         }
@@ -235,6 +265,14 @@ impl Lexicon {
                 weight,
             })
             .collect();
+        if has_written {
+            entries.reserve(word_map.len());
+            entries.extend(word_map.into_iter().map(|(key, (_, word, weight))| Entry {
+                reading: key.into(),
+                word,
+                weight,
+            }));
+        }
         entries.sort_unstable_by(|a, b| {
             (a.reading.as_ref(), a.word, Reverse(a.weight)).cmp(&(
                 b.reading.as_ref(),
@@ -243,11 +281,14 @@ impl Lexicon {
             ))
         });
         entries.dedup_by(|a, b| a.reading == b.reading && a.word == b.word);
+        let reading_count = entries.partition_point(|entry| entry.reading.is_ascii());
         let base = entries.len().max(1).next_power_of_two();
         let mut index = Self {
             revision,
             words,
             entries,
+            reading_count,
+            has_written,
             base,
             ranks: vec![EMPTY_TOP; base * 2],
         };
@@ -269,7 +310,7 @@ impl Lexicon {
     }
 
     pub fn reading_count(&self) -> usize {
-        self.entries.len()
+        self.reading_count
     }
 
     /// This is the worker-side operation. An index revision mismatch yields no
@@ -282,19 +323,6 @@ impl Lexicon {
         if query.id.lexicon != self.revision || !current() {
             return None;
         }
-        let prefix: &str = &query.reading;
-        let low = self
-            .entries
-            .partition_point(|entry| entry.reading.as_ref() < prefix);
-        let exact_end =
-            low + self.entries[low..].partition_point(|entry| entry.reading.as_ref() == prefix);
-        let end = exact_end
-            + self.entries[exact_end..].partition_point(|entry| entry.reading.starts_with(prefix));
-
-        // Each distinct section keeps five, which allows removing the literal
-        // and already-selected exact words without losing a top-four alternate.
-        let exact = self.best(low, exact_end, &current)?;
-        let prefix = self.best(exact_end, end, &current)?;
         let literal_key = lookup_key(&query.literal);
         let mut options = Vec::with_capacity(MAX_OPTIONS);
         options.push(Candidate {
@@ -302,32 +330,61 @@ impl Lexicon {
             id: None,
             text: query.literal.clone(),
         });
-        for (ranks, kind) in [
-            (exact, MatchKind::ExactReading),
-            (prefix, MatchKind::Completion),
-        ] {
-            for row in ranks.into_iter().take_while(|row| *row != MISSING) {
+        if let Some(reading) = &query.reading {
+            let (low, exact_end, end) = self.bounds(reading);
+            for (start, end, kind) in [
+                (low, exact_end, MatchKind::ExactReading),
+                (exact_end, end, MatchKind::Completion),
+            ] {
+                let ranks = self.best(start, end, &current)?;
+                self.add(ranks, kind, &literal_key, &mut options);
                 if options.len() == MAX_OPTIONS {
                     break;
                 }
-                let word = self.entries[row as usize].word;
-                let text = &self.words[word as usize];
-                let id = CandidateId(word);
-                if lookup_key(text) != literal_key
-                    && !options.iter().any(|option| option.id == Some(id))
-                {
-                    options.push(Candidate {
-                        kind,
-                        id: Some(id),
-                        text: text.clone(),
-                    });
-                }
             }
+        }
+        if self.has_written && options.len() < MAX_OPTIONS {
+            let (_, exact_end, end) = self.bounds(&literal_key);
+            self.add(
+                self.best(exact_end, end, &current)?,
+                MatchKind::WrittenPrefix,
+                &literal_key,
+                &mut options,
+            );
         }
         current().then_some(Suggestions {
             id: query.id,
             options,
         })
+    }
+
+    fn bounds(&self, prefix: &str) -> (usize, usize, usize) {
+        let low = self
+            .entries
+            .partition_point(|entry| entry.reading.as_ref() < prefix);
+        let exact_end =
+            low + self.entries[low..].partition_point(|entry| entry.reading.as_ref() == prefix);
+        let end = exact_end
+            + self.entries[exact_end..].partition_point(|entry| entry.reading.starts_with(prefix));
+        (low, exact_end, end)
+    }
+
+    fn add(&self, ranks: Top, kind: MatchKind, literal: &str, options: &mut Vec<Candidate>) {
+        for row in ranks.into_iter().take_while(|row| *row != MISSING) {
+            if options.len() == MAX_OPTIONS {
+                return;
+            }
+            let word = self.entries[row as usize].word;
+            let text = &self.words[word as usize];
+            let id = CandidateId(word);
+            if lookup_key(text) != literal && !options.iter().any(|option| option.id == Some(id)) {
+                options.push(Candidate {
+                    kind,
+                    id: Some(id),
+                    text: text.clone(),
+                });
+            }
+        }
     }
 
     fn best(&self, low: usize, high: usize, current: &impl Fn() -> bool) -> Option<Top> {

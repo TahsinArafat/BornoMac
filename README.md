@@ -41,11 +41,13 @@ For an issue, the Input menu → **Test diagnostics** can record a short, option
 
 ## Developer build
 
-On an Apple Silicon Mac with Xcode Command Line Tools, Rust 1.85 or later, and Python 3.9 or later:
+On an Apple Silicon Mac with Xcode Command Line Tools, Rust 1.85 or later, and Python 3.10 or later:
 ```sh
 make BUILD="$PWD/build/borno-0.4.0" verify
 ```
 This verifies rustfmt/clippy, the Rust workspace, C bridge, test generators, source/resources and arm64 bundle signature. Synthetic AppKit IMK peers exercise switching, layout insertions, opt-in diagnostics, safe candidate selection, and settings; the real IMK listener starts under a separate smoke identity. Offline light and dark previews do not verify VoiceOver or real routing on an installed 0.4.0 input source. No installer or public signing certificates are used. To assemble a new local archive after verification, run the same command with target `package-local`; an existing release directory is never overwritten. `make bench-bridge` is a synthetic Rust/Swift ABI warm benchmark, not production typing latency.
+
+GitHub Actions runs the headless checks on an Apple Silicon macOS runner for main and pull requests: `make verify-headless` validates the immutable data, Rust workspace, native C ABI, and the Swift executable source. It does not run an input method, require credentials, upload binaries, or publish a release. Retain the full local `make verify` for AppKit window/candidate QA and signed bundle checks.
 
 ### Included notices and matching source
 

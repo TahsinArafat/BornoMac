@@ -1,0 +1,27 @@
+name: Apple Silicon source checks
+'on':
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify arm64 source without installing
+        run: |
+          test "$(uname -m)" = arm64
+          swift --version
+          rustc --version
+          python3 --version
+          make BUILD="$RUNNER_TEMP/borno-verification" verify-headless

@@ -20,7 +20,7 @@ FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
 CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local
+.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native
 all: app
 app: icons pack-check resources
 	test "$$(uname -m)" = arm64
@@ -50,9 +50,9 @@ resources:
 	cp crates/borno-core/data/khipro/bn-khipro.mim crates/borno-core/data/khipro/NOTICE.md "$(NOTICES)/Khipro/"
 	cp crates/borno-core/data/fixed/PROVENANCE.md crates/borno-core/data/fixed/XKB-COPYING.txt "$(NOTICES)/XKB/"
 	cp crates/borno-core/data/avro/NOTICE.md crates/borno-core/data/avro/MPL-1.1.txt \
-		crates/borno-core/data/avro/UPSTREAM-LICENSE.md "$(NOTICES)/Avro/"
+		crates/borno-core/data/avro/UPSTREAM-LICENSE.md crates/borno-core/data/avro/LICENSE-EXHIBIT-A.txt "$(NOTICES)/Avro/"
 	cp crates/borno-core/data/avro/data.json crates/borno-core/data/avro/NOTICE.md \
-		crates/borno-core/data/avro/MPL-1.1.txt crates/borno-core/data/avro/UPSTREAM-LICENSE.md \
+		crates/borno-core/data/avro/MPL-1.1.txt crates/borno-core/data/avro/UPSTREAM-LICENSE.md crates/borno-core/data/avro/LICENSE-EXHIBIT-A.txt \
 		"$(AVRO_SOURCE)/crates/borno-core/data/avro/"
 	cp crates/borno-core/src/avro.rs "$(AVRO_SOURCE)/crates/borno-core/src/"
 	cp crates/borno-core/src/avro/table.rs "$(AVRO_SOURCE)/crates/borno-core/src/avro/"
@@ -106,3 +106,16 @@ bench-bridge: app
 
 package-local: verify
 	sh tools/package_local.sh "$(BUILD)"
+
+# Hosted source checks: link the actual native executable and C ABI, but
+# require no signing, GUI session, Input Sources, or artifact publishing.
+headless-native:
+	test "$$(uname -m)" = arm64
+	mkdir -p "$(BUILD)/headless" "$(BUILD)/swift-cache"
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) cargo build $(CARGO_FLAGS) --target $(RUST_TARGET) --release -p borno-ffi
+	xcrun swiftc $(SWIFT_COMMON) -module-name Borno $(CONTROLLER) macos/InputMethod/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/headless/Borno"
+	@test "$$(lipo -archs "$(BUILD)/headless/Borno")" = arm64
+	xcrun clang -std=c17 -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I include tests/ffi_test.c "$(LIB)" -o "$(BUILD)/headless/ffi_test"
+	"$(BUILD)/headless/ffi_test" "$(CURDIR)/$(PACK)"
+
+verify-headless: lint core-test pack-check headless-native

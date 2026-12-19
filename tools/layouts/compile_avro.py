@@ -40,10 +40,15 @@ def render():
     rows = sorted(order.values(), key=lambda row: (row["find"][0], -len(row["find"]), row["find"]))
     if not rows or len(rows) >= 65536:
         raise ValueError("pattern table out of bounds")
+    exhibit = (DATA / "LICENSE-EXHIBIT-A.txt").read_text(encoding="utf8").partition("\n\n")[2]
+    if not exhibit.startswith("The contents"):
+        raise ValueError("malformed adjacent MPL notice")
+    exhibit = exhibit.replace("the neighboring MPL-1.1.txt", "../../data/avro/MPL-1.1.txt")
     out = [
         "// SPDX-License-Identifier: MPL-1.1",
-        "// Generated from ../data/avro/data.json; see data/avro/NOTICE.md.",
-        "// Do not edit. This derived table remains under MPL 1.1.",
+        "// Derived 2026-12-19 from the Avro Keyboard for Mac rule data by OmicronLab.",
+        "// Source and derivation: ../../data/avro/NOTICE.md. Do not edit.",
+        *(("// " + line if line else "//") for line in exhibit.splitlines()),
         "use super::{Condition, Contextual, Pattern, Scope, Side};",
     ]
     first = {key: [] for key in range(128)}

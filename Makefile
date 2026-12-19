@@ -7,6 +7,8 @@ RUST_BUILD := $(BUILD)/cargo
 LIB := $(RUST_BUILD)/$(RUST_TARGET)/release/libborno_ffi.a
 APP := $(BUILD)/Borno.app
 APP_BIN := $(APP)/Contents/MacOS/Borno
+GUIDE_APP := $(BUILD)/Borno Guide.app
+GUIDE_BIN := $(GUIDE_APP)/Contents/MacOS/BornoGuide
 ICONS := $(BUILD)/icons
 PACK := data/bn/borno-bn-v1.tsv
 NOTICES := $(APP)/Contents/Resources/Notices
@@ -17,11 +19,13 @@ SMOKE_ID := org.borno.inputmethod.Borno.Smoke
 SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macos$(MACOS_MIN) \
 	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
-CONTROLLER := macos/InputMethod/BornoBridge.swift macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
+SHARED := macos/InputMethod/BornoLayout.swift macos/InputMethod/BornoBridge.swift
+GUIDE := macos/Guide/BornoGuideData.swift macos/Guide/BornoGuideView.swift macos/Guide/BornoGuideWindows.swift
+CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native
-all: app
+.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test
+all: app guide
 app: icons pack-check resources
 	test "$$(uname -m)" = arm64
 	mkdir -p "$(APP)/Contents/MacOS" "$(BUILD)/swift-cache"
@@ -35,6 +39,23 @@ app: icons pack-check resources
 	codesign --verify --strict "$(APP)"
 	@test "$$(lipo -archs "$(APP_BIN)")" = arm64
 	@echo "Native build: $(APP)"
+
+guide: app
+	mkdir -p "$(GUIDE_APP)/Contents/MacOS" "$(GUIDE_APP)/Contents/Resources"
+	xcrun swiftc $(SWIFT_COMMON) -module-name BornoGuide $(SHARED) $(GUIDE) macos/Guide/main.swift "$(LIB)" -framework AppKit -o "$(GUIDE_BIN)"
+	cp "$(ICONS)/Borno.icns" "$(GUIDE_APP)/Contents/Resources/"
+	ditto "$(NOTICES)" "$(GUIDE_APP)/Contents/Resources/Notices"
+	cp macos/Guide/Info.plist "$(GUIDE_APP)/Contents/Info.plist"
+	plutil -lint "$(GUIDE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(GUIDE_APP)"
+	codesign --verify --strict "$(GUIDE_APP)"
+	@test "$$(lipo -archs "$(GUIDE_BIN)")" = arm64
+	@echo "Native Guide build: $(GUIDE_APP)"
+
+guide-test: guide
+	"$(GUIDE_BIN)" --smoke-guide
+	xcrun swiftc $(SWIFT_COMMON) -DBORNO_GUIDE_TEST -module-name BornoGuideChecks $(SHARED) $(GUIDE) tests/guide/main.swift "$(LIB)" -framework AppKit -o "$(BUILD)/guide_test"
+	BORNO_GUIDE_PREVIEW_DIRECTORY="$(BUILD)/previews" "$(BUILD)/guide_test"
 
 pack-check:
 	python3 tools/verify_release.py
@@ -98,7 +119,7 @@ fingerprint: app
 	otool -L "$(APP_BIN)"
 	du -sh "$(APP)"
 
-verify: lint core-test ffi-test controller-test smoke fingerprint
+verify: lint core-test ffi-test controller-test guide-test smoke fingerprint
 
 bench-bridge: app
 	xcrun swiftc $(SWIFT_COMMON) -module-name BornoBridgeBench $(CONTROLLER) tests/bridge/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/bridge_bench"
@@ -115,6 +136,8 @@ headless-native:
 	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) cargo build $(CARGO_FLAGS) --target $(RUST_TARGET) --release -p borno-ffi
 	xcrun swiftc $(SWIFT_COMMON) -module-name Borno $(CONTROLLER) macos/InputMethod/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/headless/Borno"
 	@test "$$(lipo -archs "$(BUILD)/headless/Borno")" = arm64
+	xcrun swiftc $(SWIFT_COMMON) -module-name BornoGuide $(SHARED) $(GUIDE) macos/Guide/main.swift "$(LIB)" -framework AppKit -o "$(BUILD)/headless/BornoGuide"
+	@test "$$(lipo -archs "$(BUILD)/headless/BornoGuide")" = arm64
 	xcrun clang -std=c17 -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I include tests/ffi_test.c "$(LIB)" -o "$(BUILD)/headless/ffi_test"
 	"$(BUILD)/headless/ffi_test" "$(CURDIR)/$(PACK)"
 

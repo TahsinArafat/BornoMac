@@ -1048,8 +1048,9 @@ do {
     check(pendingOptions(old) != nil, "existing layout ranks before switch")
     let menu = old.controller.menu()!
     let layouts = menu.item(withTitle: "Typing layout")!.submenu!
-    check(menu.items[0].submenu === layouts && menu.items[1].title == "Borno Preferences…",
-          "frequently used layout and preferences precede diagnostics")
+    check(menu.items[0].submenu === layouts && menu.items[1].title == "Borno Preferences…"
+          && menu.items[2].title == "Layout Guide…" && menu.items[2].action != nil,
+          "frequently used layout, preferences, and guide precede diagnostics")
     check(layouts.items.count == 6 && layouts.items.filter { $0.state == .on }.map(\.title) == [BornoLayout.borno.title],
           "exactly one checked mode, six distinct labels")
     let avro = layouts.item(withTitle: BornoLayout.avro.title)!
@@ -1143,9 +1144,12 @@ do {
                 let chooser = view.subviews.compactMap { $0 as? NSPopUpButton }.first!
                 let toggle = view.subviews.compactMap { $0 as? NSButton }
                     .first { $0.title.hasPrefix("Show offline suggestions") }!
+                let guide = view.subviews.compactMap { $0 as? NSButton }
+                    .first { $0.title == "Layout Guide…" }!
                 check(chooser.selectedItem?.title == BornoLayout.probhat.title && toggle.state == .off
-                      && chooser.nextKeyView === toggle && toggle.nextKeyView === chooser,
-                      "native preference controls are labelled, selected and linked for keyboard navigation")
+                      && chooser.nextKeyView === toggle && toggle.nextKeyView === guide
+                      && guide.nextKeyView === chooser && guide.action != nil,
+                      "native preference controls and the guide are linked for keyboard navigation")
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                 else { fatalError("preference bitmap unavailable") }
                 view.cacheDisplay(in: view.bounds, to: bitmap)

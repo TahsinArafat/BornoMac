@@ -1,6 +1,29 @@
 import BornoFFI
 import Foundation
 
+struct BornoCandidateStamp: Equatable {
+    let session: UInt64
+    let activation: UInt64
+    let composition: UInt64
+    let settings: UInt64
+
+    var ffi: BornoCandidateToken {
+        BornoCandidateToken(session: session, activation: activation, composition: composition)
+    }
+
+    init(session: UInt64, activation: UInt64, composition: UInt64, settings: UInt64) {
+        self.session = session
+        self.activation = activation
+        self.composition = composition
+        self.settings = settings
+    }
+
+    init(_ value: BornoCandidateToken, settings: UInt64) {
+        self.init(session: value.session, activation: value.activation,
+                  composition: value.composition, settings: settings)
+    }
+}
+
 enum BornoKey {
     case text(String), physical(UInt8, UInt8), backspace, escape, enter, finalize, reset
 

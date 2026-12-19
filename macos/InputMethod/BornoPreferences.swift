@@ -1,39 +1,6 @@
 import AppKit
 import BornoFFI
 
-enum BornoLayout: UInt32, CaseIterable {
-    case borno = 1
-    case avro = 2
-    case khiproClassic = 3
-    case national = 4
-    case probhat = 5
-    case latin = 6
-
-    var title: String {
-        switch self {
-        case .borno: "Borno Phonetic"
-        case .avro: "Avro Phonetic (iAvro)"
-        case .khiproClassic: "Khipro Classic"
-        case .national: "National (Jatiya, XKB)"
-        case .probhat: "Probhat (XKB)"
-        case .latin: "Latin · macOS pass-through"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .borno: "Type bangla for বাংলা. Borno phonetic rules and optional offline suggestions."
-        case .avro: "Type ami for আমি. Classic iAvro phonetic rules, not Windows autocorrect."
-        case .khiproClassic: "Type baxla for বাংলা. The desktop Classic layout."
-        case .national: "The XKB Jatiya positions, not BDS 2018. Right Option accesses extra characters."
-        case .probhat: "The XKB Probhat positions. Right Option accesses extra characters."
-        case .latin: "The current macOS keyboard handles text, modifiers, and shortcuts."
-        }
-    }
-
-    var isFixed: Bool { self == .national || self == .probhat }
-}
-
 struct BornoPreferenceSnapshot {
     let layout: BornoLayout
     let suggestions: Bool
@@ -153,10 +120,16 @@ final class BornoPreferences: NSObject {
         checkbox.setAccessibilityHelp("Typing and ordinary commits always keep the typed spelling.")
         view.addSubview(checkbox)
         suggestionsControl = checkbox
+        let guideButton = NSButton(title: "Layout Guide…", target: self, action: #selector(onGuide(_:)))
+        guideButton.bezelStyle = .rounded
+        guideButton.frame = NSRect(x: 304, y: 11, width: 139, height: 25)
+        guideButton.setAccessibilityHelp("Show the keyboard map and offline practice.")
+        view.addSubview(guideButton)
         picker.nextKeyView = checkbox
-        checkbox.nextKeyView = picker
+        checkbox.nextKeyView = guideButton
+        guideButton.nextKeyView = picker
 
-        view.addSubview(label("Ordinary commits never autocorrect.", at: NSRect(x: 40, y: 15, width: 408, height: 17),
+        view.addSubview(label("Ordinary commits never autocorrect.", at: NSRect(x: 40, y: 15, width: 246, height: 17),
                               font: .systemFont(ofSize: 11), secondary: true))
         refresh()
         return view
@@ -173,6 +146,10 @@ final class BornoPreferences: NSObject {
     @objc private func onLayout(_ sender: NSPopUpButton) {
         let i = sender.indexOfSelectedItem
         if BornoLayout.allCases.indices.contains(i) { setLayout(BornoLayout.allCases[i]) }
+    }
+
+    @objc private func onGuide(_ sender: Any?) {
+        BornoGuideWindows.fromInputMenu(layout: snapshot.layout)
     }
 
     @objc private func onSuggestions(_ sender: NSButton) {

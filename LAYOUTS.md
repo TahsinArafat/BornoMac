@@ -1,6 +1,18 @@
-# Borno 0.4.0 layout guide
+# Borno layout reference
 
-Use **Borno → Typing layout** in the macOS input menu. The branding identifies the app, not upstream authors' endorsement of this port.
+**Change your typing layout:** select Borno in the macOS input menu, reopen the menu, and choose **Typing layout**. You can also choose the layout in **Borno Preferences…**.
+
+**See the keys first:** in the guide build, open **Layout Guide…** in the input menu, use its button in Preferences, or launch **Borno Guide.app**. See [how to build it](README.md#try-it-in-60-seconds). Browsing and practice do not change your selected macOS input source. The 0.4.0 RC1 has the chooser and preferences but predates the visual guide.
+
+## Which type of layout should I use?
+
+- **Phonetic** (Borno, Avro and Khipro): spell a Bangla word with Latin keys. The next letter can change what appears before it. Treat standalone examples as starting points, not as a key-by-key promise in every context. For example, Borno displays **ক** for `k` and **খ** for `kh`. Select a suggested word deliberately if you want to change the typed spelling.
+- **Positional** (National and Probhat): type the mapped character at a physical ANSI key. In the guide, use **Base**, **Shift**, **Right Option**, and **Shift + Right Option** to explore the exact four levels. A dotted circle is only a visual anchor for a combining sign; it is not inserted. An unmapped key is left to macOS.
+- **Latin** sends ordinary input and shortcuts to macOS without transliterating.
+
+## Exact variants
+
+The branding identifies the app, not upstream authors' endorsement of this port.
 
 | Layout | Exact source and behavior | Important limits |
 | --- | --- | --- |

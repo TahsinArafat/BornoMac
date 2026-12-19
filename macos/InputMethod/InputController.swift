@@ -162,6 +162,7 @@ final class BornoInputController: IMKInputController {
         grouping.submenu = layouts
         menu.addItem(grouping)
         item("Borno Preferences…", action: #selector(openPreferences(_:)))
+        item("Layout Guide…", action: #selector(openLayoutGuide(_:)))
         menu.addItem(.separator())
         let diagnostics = NSMenu(title: "Test diagnostics")
         diagnostics.autoenablesItems = false
@@ -195,6 +196,12 @@ final class BornoInputController: IMKInputController {
 
     @objc private func openPreferences(_ sender: Any?) {
         if Thread.isMainThread { preferences.show() }
+    }
+
+    @objc private func openLayoutGuide(_ sender: Any?) {
+        if Thread.isMainThread {
+            BornoGuideWindows.fromInputMenu(layout: preferences.snapshot.layout)
+        }
     }
 
     // IMK can pass a command dictionary here. Do not inspect it.

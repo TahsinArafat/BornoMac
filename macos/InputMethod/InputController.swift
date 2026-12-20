@@ -614,6 +614,12 @@ final class BornoInputController: IMKInputController {
                 before = prior
             } else {
                 invalidateComposition()
+                if activeLayout == .nationalVowels, let selection, selection.length > 0 {
+                    // A moved selection is not the destination of a refused or
+                    // retired hasanta. Let the host handle this event.
+                    trace.record(.unknownSelection)
+                    return false
+                }
                 before = nil
             }
         }

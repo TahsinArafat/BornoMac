@@ -1321,18 +1321,24 @@ do {
     delayed.client.returnOldCaretInMark = true
     check(delayed.key("d", code: d, mods: .shift)
           && delayed.client.view.string == "🧪ঈZ", "briefly delayed range still composes in the same caret")
+    func hasScalarSuffix(_ value: String, _ suffix: String) -> Bool {
+        value.unicodeScalars.suffix(suffix.unicodeScalars.count).elementsEqual(suffix.unicodeScalars)
+    }
     let mapped = Rig("unchanged physical signs and conjunct")
     for code in [UInt16(kVK_ANSI_J), g, UInt16(kVK_ANSI_K)] {
         check(mapped.key("x", code: code), "valid conjunct input")
     }
     check(mapped.client.view.string == "ক্ত" && mapped.client.inserts == 2, "virama closes with the next consonant once")
-    check(mapped.key("x", code: g) && mapped.key("x", code: UInt16(kVK_ANSI_X), mods: .shift)
-          && mapped.client.view.string.hasSuffix("্ৌ"), "unlisted g + Shift-X remains literal, not an assumed shortcut")
+    let markAccepted = mapped.key("x", code: g)
+    let shiftAccepted = mapped.key("x", code: UInt16(kVK_ANSI_X), mods: .shift)
+    check(markAccepted && shiftAccepted && hasScalarSuffix(mapped.client.view.string, "্ৌ"),
+          "g + Shift-X remains literal; accepted \(markAccepted)/\(shiftAccepted); scalar probe: "
+          + mapped.client.view.string.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
     check(mapped.key("x", code: h, mods: .shift) && mapped.key("x", code: UInt16(kVK_ANSI_X), mods: [.shift, right])
           && mapped.key("x", code: g, mods: .shift) && mapped.key("x", code: g, mods: right)
-          && mapped.client.view.string.hasSuffix("অঔ।॥"), "direct vowels and both danda levels stay native")
+          && hasScalarSuffix(mapped.client.view.string, "অঔ।॥"), "direct vowels and both danda levels stay native")
     check(mapped.key("x", code: g) && mapped.key("x", code: g, repeated: true)
-          && mapped.client.view.string.hasSuffix("্্") && mapped.shown.isEmpty, "auto-repeat does not lose or duplicate g")
+          && hasScalarSuffix(mapped.client.view.string, "্্") && mapped.shown.isEmpty, "auto-repeat does not lose or duplicate g")
     let left = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
     let boundaries: [(UInt16, NSEvent.ModifierFlags)] = [
         (UInt16(kVK_Space), []), (enter, []), (UInt16(kVK_Tab), []),

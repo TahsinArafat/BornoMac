@@ -15,7 +15,8 @@ Shift+D, select the Shift keycap layer after the G key.
 steps. In the macOS input menu select Borno, reopen the menu, and choose
 **Typing layout → National (Jatiya, vowel shortcuts)**. Or use the layout
 picker in **Borno Preferences**. Existing **National (Jatiya, XKB)**
-selections do not switch on their own.
+selections do not switch on their own. Before rolling back to build 13, choose
+**National (Jatiya, XKB)** again; build 13 does not recognize the new mode.
 
 | Vowel | Sequence |
 | --- | --- |

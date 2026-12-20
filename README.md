@@ -31,7 +31,13 @@ GitHub’s **Source code** ZIP does not contain runnable apps. Intel Macs are no
 
 In Finder, press **Shift–Command–G**, enter `~/Applications`, and open **Borno Guide.app**. If you used the manual ZIP and saved the Guide elsewhere, open it there. You can also select Borno in the macOS input menu, reopen the same menu and choose **Layout Guide…**.
 
-Choose **Try a sample**, or choose **Layouts** to see a different key map. For phonetics, click an example or type Roman keys in the practice field. In beta 1, the fixed-layout preview lets you click keycaps and change the visible modifier layer. Nothing you do in the Guide switches the keyboard in another app. [More on practicing](docs/START-HERE.md#practice-without-changing-the-keyboard) · [Build the Guide from source](#build-locally)
+Choose **Try a sample**, or choose **Layouts** to see a different key map. For phonetics, click an example, or switch to **ABC** before typing Roman keys in the practice field. In beta 1, the fixed-layout preview lets you click keycaps and change the visible modifier layer. Nothing you do in the Guide switches the keyboard in another app. [More on practicing](docs/START-HERE.md#practice-without-changing-the-keyboard) · [Build the Guide from source](#build-locally)
+
+### Development preview: fixed-layout practice
+
+**Local build 11. Not in the beta 1 downloads above.** In development, National and Probhat also accept physical keystrokes in the Guide’s own practice field. This National example uses `f h Shift–Q Shift–V h` to type **বাংলা**. It does not test typing in another app.
+
+<img src="docs/media/borno-fixed-practice-development.png" alt="Borno Guide build 11 shows the National Jatiya key map and the word বাংলা typed into its local practice field." width="860">
 
 ## Select a layout and type
 

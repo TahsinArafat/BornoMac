@@ -5,10 +5,14 @@ These are offscreen captures of Borno's own AppKit views, not captures of a user
 - **Guide:** `guide-phonetic-light.png` and `guide-phonetic-dark.png` from the native Guide test. It opens the actual Guide view and shows the engine-backed `ami bangla` example with the bundled Bornomala font.
 - **Suggestions:** `candidates-emoji-light.png` and `candidates-emoji-dark.png` from the native controller test. The production candidate view is presented with fixture rows for ফুল, including four word alternatives and one highlighted emoji. Actual matches for a typed word may vary.
 
-The source snapshot is `3b5c9bfe3d0ba7e90b43cb5eb662f43996996bb4`, the macOS beta 1 (0.4.1 build 10) UI. To reproduce the fixtures on Apple Silicon:
+The beta screenshots use the view, engine, resources, and fixture sources from [the published 0.4.1 beta 1 tag](https://github.com/TahsinArafat/BornoMac/tree/v0.4.1-beta.1), checked byte-for-byte. To reproduce them on Apple Silicon:
 
 ```sh
 make BUILD="$PWD/build/docs-visuals" guide-test controller-test
 ```
 
 The renders are created under that build directory's `previews/`. The two Guide PNGs are reduced to at most 1200 pixels wide for the README; the suggestions PNGs retain their original 612-pixel width. Non-display metadata was removed. No interface elements were composited or re-created.
+
+## Development preview
+
+`borno-fixed-practice-development.png` is the National light render from the build 11 Guide test. The fixture sends `f h Shift–Q Shift–V h` as synthetic physical key events to the real practice editor, producing বাংলা. It is a local development preview, not a feature in the beta 1 download or proof of typing in an external app. It was also resized to 1200 pixels and stripped of non-display metadata.

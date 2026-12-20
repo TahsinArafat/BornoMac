@@ -1,6 +1,23 @@
-# Offline suggestions in Borno 0.4.0
+# Offline suggestions in Borno 0.4.1
 
-The first row is the exact new preedit, not the dictionary's best spelling. Only a deliberate **Down** (choose) then **Return** (apply) accepts an alternate. Sound typing behavior is not inferred from a dictionary. No next-word prediction, personalization, live learning, fuzzy correction, or autocorrect is implemented.
+In **Borno Phonetic**, type `kanna` and pause. The **Typed** row shows
+**কান্না**. If the panel offers **😢** as an **Emoji** row, highlight it with
+**Up/Down** and press **Return**, or click the row. **Space** keeps your
+typed word even when a suggestion is highlighted. **Return** with no
+alternate selected also keeps what you typed.
+
+Emoji suggestions are on by default when offline suggestions are enabled.
+To hide only emoji, turn off **Emoji suggestions** in the macOS Input menu,
+or **Show emoji suggestions** in **Borno Preferences…**. **Show offline
+suggestions in composing layouts** controls the whole panel.
+
+The typed row is always first, followed by up to four dictionary
+alternatives and a separate optional emoji row. Emoji use **70 curated
+Bengali keywords mapped to 35 emoji**, with exact spelling matches after
+Unicode normalization, not prefix matches or predictions. Neither word nor
+emoji suggestions auto-replace your text. Borno does not do next-word
+prediction, personalization, learning from typing, fuzzy correction, or
+autocorrect.
 
 ## Where each layout searches
 
@@ -8,7 +25,7 @@ The first row is the exact new preedit, not the dictionary's best spelling. Only
 2. **Avro Phonetic (iAvro)** and **Khipro Classic** search the exact composed Bengali spelling prefix. Roman input is not passed into Borno matching. This is literal prefix lookup, not full Avro or Khipro phonetic word correction.
 3. **National**, **Probhat** and **Latin** insert directly or let the host handle the key; they have no draft to query.
 
-Each ranking interval uses frequency weight, then shorter key, then a stable Bengali spelling order. The engine keeps a sorted array of reading and Bengali spelling keys; binary search finds the exact and prefix intervals. A segment tree stores the best five distinct words per node, so the query combines a logarithmic number of cached groups instead of scanning a large bucket. Only five suggestions including the literal can appear. Five explicit Bengali canonical decomposition equivalents are folded for matches; stored spelling and literal text are not changed, and joiners are kept.
+Each ranking interval uses frequency weight, then shorter key, then a stable Bengali spelling order. The engine keeps a sorted array of reading and Bengali spelling keys; binary search finds the exact and prefix intervals. A segment tree stores the best five distinct words per node, so the query combines a logarithmic number of cached groups instead of scanning a large bucket. Five explicit Bengali canonical decomposition equivalents are folded for matches; stored spelling and literal text are not changed, and joiners are kept.
 
 ## Scheduling, privacy, and provenance
 

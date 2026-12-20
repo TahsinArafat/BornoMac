@@ -736,7 +736,7 @@ do {
     guard let prior = service.testButtons(for: rig.controller).last, let priorAction = prior.action
     else { fatalError("missing old-revision button") }
     check(rig.key("r"), "edit advances the same controller's revision")
-    check(NSApplication.shared.sendAction(priorAction, to: prior.target, from: prior),
+    check(NSApplication.shared.sendAction(priorAction, to: prior, from: prior),
           "force delivery of obsolete same-field click")
     check(rig.client.inserts == 2 && rig.shown != "😢", "old row cannot edit a new revision")
     check(rig.key("\r", code: enter), "commit the edited draft")
@@ -1630,4 +1630,350 @@ if let pack = ProcessInfo.processInfo.environment["BORNO_TEST_PACK"] {
     check(stale.key("\r", code: enter) && stale.client.view.string == "বাংলা", "settings preserve ordinary commits")
     service.testDeferReceiveUntil = 0
 }
+
+private func pumpUntil(timeout: TimeInterval, _ reached: () -> Bool) -> Bool {
+    let until = ProcessInfo.processInfo.systemUptime + timeout
+    repeat {
+        if reached() { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.004))
+    } while ProcessInfo.processInfo.systemUptime < until
+    return reached()
+}
+
+private func drawnStrings(_ view: NSView) -> [String] {
+    guard !view.isHidden else { return [] }
+    if let field = view as? NSTextField { return [field.stringValue] }
+    return view.subviews.flatMap(drawnStrings)
+}
+
+do {
+    let service = BornoCandidateService.shared
+    let prefs = BornoPreferences.shared
+    let pack = ProcessInfo.processInfo.environment["BORNO_TEST_PACK"]
+    service.testUsePack(pack)
+    service.testExerciseWindow = true
+    NSApplication.shared.setActivationPolicy(.accessory)
+    defer {
+        service.testUsePack(nil)
+        service.testExerciseWindow = false
+        service.testSkipWorker = false
+        service.testDeferReceiveUntil = 0
+        prefs.setChoiceMemory(false)
+        prefs.setSuggestions(true)
+        prefs.setLayout(.borno)
+        NSApplication.shared.setActivationPolicy(.prohibited)
+    }
+    prefs.setLayout(.borno)
+    prefs.setSuggestions(true)
+
+    func ready(_ label: String, prefix: String = "", suffix: String = "") -> Rig {
+        service.testSkipWorker = false
+        service.testDeferReceiveUntil = 0
+        let rig = Rig(label, prefix: prefix, suffix: suffix, frameworkClient: true)
+        rig.client.candidateRect = syntheticCaret
+        rig.type("bhalo")
+        check(pendingOptions(rig, timeout: 1.1)?.0.contains("ভালো") == true,
+              "known bhalo result ready as a real native panel")
+        check(service.testPresentation(for: rig.controller)?.acceptsMouse == true,
+              "completed choices really are interactive")
+        return rig
+    }
+
+    func held(_ rig: Rig) {
+        service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 1.5
+        rig.type("b")
+        check(service.testPresentation(for: rig.controller)?.holding == true
+              && service.current(for: rig.controller) == nil && service.selected(for: rig.controller) == nil,
+              "same word can still show old rows, but cannot select them")
+    }
+
+    func expectLatestOnly(_ rig: Rig, within time: TimeInterval = 0.12) {
+        check(pumpUntil(timeout: time) {
+            guard let panel = service.testPresentation(for: rig.controller) else { return false }
+            return !panel.holding && !panel.acceptsMouse && drawnStrings(panel.card).contains(rig.shown)
+                && !drawnStrings(panel.card).contains("ভালো")
+                && service.testSnapshot(for: rig.controller)?.0 == [rig.shown]
+        }, "known empty/unpositioned/unavailable result settles to the newest owned literal without old rows")
+    }
+
+    do {
+        let rig = ready("ranked to staged to ranked without a blank frame", prefix: "🧪", suffix: " Z")
+        guard let before = service.testPresentation(for: rig.controller),
+              let preview = before.card.accessibilityChildren()?.first as? NSTextField,
+              let oldControl = service.testButtons(for: rig.controller).first,
+              let oldAction = oldControl.action
+        else { fatalError("missing initial native panel or action") }
+        let oldWindow = service.testVisibleWindow
+        let oldChoices = service.testSnapshot(for: rig.controller)!.0.dropFirst()
+        var revokedBeforeHostRead = false
+        rig.client.didQueryMark = {
+            rig.client.didQueryMark = nil
+            revokedBeforeHostRead = service.current(for: rig.controller) == nil
+                && !oldControl.isEnabled && oldControl.target == nil && oldControl.action == nil
+                && !oldControl.accessibilityPerformPress()
+        }
+
+        held(rig)
+        check(revokedBeforeHostRead, "old actions and AX press revoked before querying the editor")
+        check(!drawnStrings(before.card).contains("Updating suggestions…"),
+              "a fast first edit does not flash the busy footer")
+        for index in 0..<3 {
+            if index > 0 { rig.type(index == 1 ? "a" : "s") }
+            let panel = service.testPresentation(for: rig.controller)
+            check(panel?.card === before.card && panel?.frame == before.frame
+                  && service.testVisibleWindow == oldWindow && panel?.holding == true,
+                  "the same panel, card and bounds persist through each edit")
+            let labels = drawnStrings(before.card)
+            check(preview.stringValue == rig.shown && labels.contains("Preview")
+                  && oldChoices.allSatisfy { labels.contains($0) },
+                  "literal updates immediately while all previous rendered lines stay visible")
+            check(before.card.accessibilityChildren()?.count == 1
+                  && before.card.accessibilityChildren()?.first as? NSTextField === preview
+                  && service.testButtons(for: rig.controller).isEmpty && panel?.acceptsMouse == false,
+                  "held rows have no mouse buttons, AX children or alternate navigation")
+            let paintedRows = before.card.subviews.filter { !$0.isHidden }
+            check(paintedRows.allSatisfy { $0.alphaValue == 1 }, "no rows are dimmed or faded")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.011))
+            check(service.testPresentation(for: rig.controller)?.frame == before.frame
+                  && oldChoices.allSatisfy { drawnStrings(before.card).contains($0) },
+                  "the debounced geometry/submit pass does not blank or shrink the displayed rows")
+        }
+
+        _ = NSApplication.shared.sendAction(oldAction, to: oldControl, from: oldControl)
+        check(rig.client.inserts == 0, "an already-captured obsolete target/action cannot insert")
+        service.testDeferReceiveUntil = 0
+        check(pumpUntil(timeout: 0.6) { service.testReceivedCount != nil },
+              "latest real worker result is consumed after rapid superseding edits")
+        let newest = service.testSnapshot(for: rig.controller)?.0 ?? []
+        let after = service.testPresentation(for: rig.controller)
+        check(newest.first == rig.shown && newest.contains(pack == nil ? "ভালোবাসা" : "ভালবাসা")
+              && !newest.contains("ভালো")
+              && !newest.contains("ভালোই") && after?.holding == false && after?.acceptsMouse == true,
+              "only the current reading gets fresh word choices")
+        check(after?.card === before.card && after?.card.accessibilityChildren()?.first as? NSTextField === preview
+              && !drawnStrings(before.card).contains("Updating suggestions…"),
+              "fresh choices replace together in the retained card, Preview identity unchanged")
+        _ = NSApplication.shared.sendAction(oldAction, to: oldControl, from: oldControl)
+        check(rig.client.inserts == 0 && !oldControl.accessibilityPerformPress(),
+              "a cached old AX or click action remains inert after the new rows go live")
+        let latest = rig.shown
+        check(rig.key("\r", code: enter) && rig.client.view.string == "🧪" + latest + " Z"
+              && rig.client.inserts == 1, "ordinary Return keeps the revision’s literal and neighboring text")
+    }
+
+    for (key, code, tail) in [("\r", enter, ""), (" ", UInt16(kVK_Space), " "), ("", down, "")] {
+        let rig = ready("previous deliberate choice cannot be used during refresh")
+        check(rig.key("\u{F701}", code: down), "old live dictionary row can be selected")
+        held(rig)
+        let literal = rig.shown
+        let handled = rig.key(key, code: code)
+        check(handled == (code != down) && rig.client.view.string == literal + tail
+              && rig.client.inserts == 1 && service.testPresentation(for: rig.controller) == nil,
+              "Space/Return keep the current literal; Down goes back to ordinary host navigation")
+    }
+
+    do {
+        let rig = ready("no matches are a completed lookup")
+        held(rig)
+        rig.type("xyzzvqpx")
+        service.testDeferReceiveUntil = 0
+        check(pumpUntil(timeout: 0.7) { service.testReceivedCount != nil }
+              && service.testReceivedCount == 1, "worker delivered a current count-one response, not a timeout")
+        expectLatestOnly(rig)
+    }
+
+    do {
+        let rig = ready("missing loader drops placeholder")
+        held(rig)
+        service.testSkipWorker = true
+        expectLatestOnly(rig)
+        check(service.testReceivedCount == nil, "fallback did not pretend worker returned a result")
+    }
+
+    do {
+        let rig = ready("refresh watchdog not extended by repeated edits")
+        held(rig)
+        check(pumpUntil(timeout: 0.11) {
+            guard let visible = service.testPresentation(for: rig.controller) else { return false }
+            return visible.holding && drawnStrings(visible.card).contains("Updating suggestions…")
+        }, "the fixed-size footer explains a longer refresh without changing the rows")
+        for i in 0..<8 {
+            let tick: String = i.isMultiple(of: 2) ? "\u{7F}" : "b"
+            check(rig.key(tick, code: i.isMultiple(of: 2) ? backspace : 0), "still composing the same word")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.028))
+        }
+        expectLatestOnly(rig)
+        check(service.testReceivedCount == nil, "unextendible visual hold expires while the current worker is stalled")
+    }
+
+    for reason in ["new caret line", "unverified marked range", "unpositioned", "moved selection",
+                   "new binding", "late binding", "late caret move", "separate activated controller",
+                   "secure", "settings", "layout", "Escape", "host commit"] {
+        let rig = ready("staged revocation: " + reason, suffix: " Z")
+        held(rig)
+        let typed = rig.shown
+        var shouldHide = true
+        var immediate = false
+        var other: Rig?
+        switch reason {
+        case "new caret line":
+            rig.client.candidateRect.origin.y -= 36
+            shouldHide = false
+        case "unverified marked range":
+            rig.client.unknownMarkButKnownCaret = true
+            shouldHide = false
+        case "unpositioned":
+            rig.client.candidateRect = .zero
+        case "moved selection":
+            rig.client.forcedSelectionRange = NSRange(location: typed.utf16.count + 1, length: 1)
+        case "new binding", "late binding", "late caret move":
+            if reason != "new binding" {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.020))
+                check(service.testPresentation(for: rig.controller)?.holding == true,
+                      "first geometry/submit pass retained the visible rows before a later change")
+            }
+            if reason == "late caret move" {
+                rig.client.forcedSelectionRange = NSRange(location: typed.utf16.count + 1, length: 1)
+            } else {
+                other = Rig("new binding before its callback", preactivate: false)
+                rig.controller.testFrameworkBoundClient = other?.client
+            }
+        case "separate activated controller":
+            other = Rig("other controller activates before the old deactivation")
+            immediate = true
+        case "secure":
+            rig.controller.secureInput = { true }
+            check(!rig.key("x"), "secure input passes through without reading a device key")
+            immediate = true
+        case "settings":
+            prefs.setSuggestions(false)
+            immediate = true
+        case "layout":
+            prefs.setLayout(.avro)
+            immediate = true
+        case "Escape":
+            check(rig.key("", code: esc), "Escape with no selectable row cancels the draft")
+            immediate = true
+        default:
+            rig.controller.commitComposition(rig.client)
+            check(rig.client.view.string == typed + " Z" && rig.client.inserts == 1,
+                  "a host commit during refresh only writes its own literal")
+            immediate = true
+        }
+        if shouldHide {
+            if immediate {
+                check(service.testPresentation(for: rig.controller) == nil, "invalid scope hides on the same callback")
+            } else {
+                check(pumpUntil(timeout: 0.11) { service.testPresentation(for: rig.controller) == nil },
+                      "unconfirmed or wrong editor removes the retained window at the next geometry check")
+            }
+            if reason == "late binding" || reason == "new binding" {
+                rig.controller.testFrameworkBoundClient = rig.client
+                service.testDeferReceiveUntil = 0
+                RunLoop.current.run(until: Date().addingTimeInterval(0.070))
+                check(service.testPresentation(for: rig.controller) == nil,
+                      "a known A → B → A poll cannot reopen the abandoned result without a new edit")
+            }
+            check(other?.client.inserts ?? 0 == 0
+                  && rig.client.inserts == (reason == "host commit" ? 1 : 0),
+                  "revocation never selects or writes an earlier recommendation")
+        } else {
+            expectLatestOnly(rig)
+        }
+        prefs.setLayout(.borno)
+        prefs.setSuggestions(true)
+    }
+
+    do {
+        prefs.setChoiceMemory(true)
+        prefs.rememberWord(layout: .borno, reading: "bhalo", word: "ভালো")
+        let rig = ready("remembered highlight is tied to its exact revision")
+        check(service.selected(for: rig.controller)?.text == "ভালো"
+              && drawnStrings(service.testPresentation(for: rig.controller)!.card).contains("Remembered"),
+              "the exact live remembered choice is highlighted")
+        held(rig)
+        check(!drawnStrings(service.testPresentation(for: rig.controller)!.card).contains("Remembered"),
+              "the retained labels no longer suggest a stale choice is selected")
+        let typed = rig.shown
+        check(rig.key("\r", code: enter) && rig.client.view.string == typed
+              && prefs.preferredWord(layout: .borno, reading: "bhalob", among: ["ভালো"]) == nil,
+              "Return during refresh does not pick or learn the earlier remembered word")
+        let repeated = ready("same exact reading can still use the real remembered choice")
+        check(repeated.key("\r", code: enter) && repeated.client.view.string == "ভালো",
+              "a fresh live remembered result still accepts Return")
+        prefs.setChoiceMemory(false)
+    }
+
+    do {
+        service.testSkipWorker = true
+        service.testDeferReceiveUntil = 0
+        let rig = Rig("old emoji remains visible but not selectable", frameworkClient: true)
+        rig.client.candidateRect = syntheticCaret
+        rig.type("kanna")
+        check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "exact emoji can be available independently")
+        held(rig)
+        let panel = service.testPresentation(for: rig.controller)
+        check(panel?.acceptsMouse == false && panel.map { drawnStrings($0.card).contains("😢") } == true,
+              "old emoji is decorative only in the same pending card")
+        check(pumpUntil(timeout: 0.11) { service.testPresentation(for: rig.controller)?.holding == false },
+              "failed worker and nonmatching new literal promptly remove the old emoji")
+        check(service.testSnapshot(for: rig.controller)?.0 == [rig.shown]
+              && service.testPresentation(for: rig.controller).map { !drawnStrings($0.card).contains("😢") } == true,
+              "only an exact emoji for the current literal can become a choice")
+    }
+}
+
+do {
+    if let folder = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"],
+       let screen = NSScreen.screens.first {
+        let caret = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 1, height: 20)
+        let directory = URL(fileURLWithPath: folder, isDirectory: true)
+        for (theme, label) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            NSAppearance(named: theme)!.performAsCurrentDrawingAppearance {
+                let panel = BornoCandidateWindow()
+                panel.appearance = NSAppearance(named: theme)
+                panel.alphaValue = 0
+                defer { panel.orderOut(nil) }
+
+                func capture(_ step: String) {
+                    let card = panel.contentView!
+                    card.layoutSubtreeIfNeeded()
+                    guard let image = card.bitmapImageRepForCachingDisplay(in: card.bounds)
+                    else { fatalError("missing refresh bitmap") }
+                    card.cacheDisplay(in: card.bounds, to: image)
+                    guard let bytes = image.representation(using: .png, properties: [:])
+                    else { fatalError("missing refresh PNG") }
+                    try! bytes.write(to: directory.appendingPathComponent("candidate-refresh-\(label)-\(step).png"))
+                }
+                var commits = 0
+                let initial: [BornoCandidateRow] = [.typed("ভাল"), .word("ভালো"), .word("ভালোবাসা"),
+                                                   .word("ভালোবাসি"), .word("ভালোই")]
+                check(panel.present(rows: initial, highlight: 0, caret: caret) { _ in commits += 1 },
+                      "the actual AppKit panel opens in both appearances")
+                let view = panel.contentView!
+                let frame = panel.frame
+                let first = view.accessibilityChildren()?.first as? NSTextField
+                capture("01-ready")
+
+                panel.revokeChoices(holding: true)
+                panel.stageLiteral("ভালবাস")
+                panel.showRefreshHint() // the same card after the busy-footer delay
+                check(view === panel.contentView && panel.frame == frame && panel.ignoresMouseEvents
+                      && first?.stringValue == "ভালবাস" && drawnStrings(view).contains("ভালোই")
+                      && view.accessibilityChildren()?.count == 1,
+                      "both appearances preserve geometry, old text and only one AX row mid-refresh")
+                capture("02-refreshing")
+
+                let fresh: [BornoCandidateRow] = [.typed("ভালবাস"), .word("ভালবাসা"), .word("ভালোবাসা"),
+                                                 .word("ভালবাসি"), .word("ভালোবাসি")]
+                check(panel.present(rows: fresh, highlight: 0, caret: caret) { _ in commits += 1 }
+                      && view === panel.contentView && panel.frame == frame && !panel.ignoresMouseEvents
+                      && view.accessibilityChildren()?.count == fresh.count && commits == 0,
+                      "both appearances replace all rows at once without reordering the native panel")
+                capture("03-current")
+            }
+        }
+    }
+}
+
 print("PASS native controller: \(checks) assertions against synthetic IMK clients with AppKit NSTextView")

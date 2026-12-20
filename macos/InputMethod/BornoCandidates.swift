@@ -1,5 +1,6 @@
 import AppKit
 import BornoFFI
+import QuartzCore
 
 struct BornoCandidateInput {
     let bridge: BornoBridge
@@ -51,7 +52,24 @@ final class BornoCandidateService: NSObject {
     private var stamp: BornoCandidateStamp?
     private var request: Timer?
     private var sessionCounter: UInt64 = 0
+    // Only current, actionable rows live here. A short-lived visual
+    // placeholder retains the previous views, with no action or AX children.
     private var rows: [BornoCandidateRow] = []
+    private struct HeldRows {
+        let source: BornoCandidateStamp
+        let line: NSRect
+        let expiry: Timer
+        let deadline: TimeInterval
+        var recheckAfter: TimeInterval
+
+        func permits(_ snapshot: BornoCandidateStamp) -> Bool {
+            source.session == snapshot.session && source.activation == snapshot.activation
+                && source.settings == snapshot.settings
+        }
+    }
+    private var held: HeldRows?
+    private static let holdLimit: TimeInterval = 0.180
+    private static let holdRecheck: TimeInterval = 0.035
     private var highlight = 0
     private var navigated = false
     private var announcedChoice: BornoCandidateStamp?
@@ -73,6 +91,7 @@ final class BornoCandidateService: NSObject {
     var testExerciseWindow = false
     var testPackPath: String?
     var testDeferReceiveUntil: TimeInterval = 0
+    private(set) var testReceivedCount: UInt32?
 
     func testUsePack(_ path: String?) {
         clear()
@@ -86,12 +105,19 @@ final class BornoCandidateService: NSObject {
         guard let panel, panel.isVisible, !panel.isKeyWindow else { return nil }
         return panel.windowNumber
     }
+
+    func testPresentation(for controller: BornoInputController)
+        -> (card: NSView, frame: NSRect, acceptsMouse: Bool, holding: Bool)? {
+        guard owner === controller, let panel, panel.isVisible, let card = panel.contentView else { return nil }
+        return (card, panel.frame, !panel.ignoresMouseEvents, held != nil)
+    }
     #endif
 
     private override init() { super.init() }
 
     deinit {
         request?.invalidate()
+        held?.expiry.invalidate()
         if let worker { borno_candidates_destroy(worker) }
     }
 
@@ -101,16 +127,28 @@ final class BornoCandidateService: NSObject {
         return sessionCounter
     }
 
-    /// Revoke the selectable snapshot before an ordinary edit. Keep the
-    /// window in place until that same composition renders its next mark.
+    /// Revoke the selectable snapshot before any host callback. Keep the
+    /// views only as a visual placeholder, never as rows for a newer stamp.
     func beginEdit(for controller: BornoInputController) {
         guard owner === controller else { return }
-        cancelRanking()
+        let previous = stamp
         stamp = nil
+        cancelRanking()
         announcedChoice = nil
         highlight = 0
         navigated = false
-        if rows.count > 1 { rows.removeSubrange(1...) }
+        if rows.count > 1 {
+            rows.removeSubrange(1...)
+            if held == nil, let previous, let caret, panel?.isVisible == true {
+                let timer = Timer(timeInterval: Self.holdLimit, target: self,
+                                  selector: #selector(expireHeldRows(_:)), userInfo: nil, repeats: false)
+                let now = ProcessInfo.processInfo.systemUptime
+                held = HeldRows(source: previous, line: caret, expiry: timer,
+                               deadline: now + Self.holdLimit, recheckAfter: now + Self.holdRecheck)
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+        panel?.revokeChoices(holding: held != nil)
     }
 
     func endEdit(for controller: BornoInputController) {
@@ -120,13 +158,17 @@ final class BornoCandidateService: NSObject {
     func schedule(for controller: BornoInputController, snapshot: BornoCandidateStamp,
                   literal: String, sameDraftAnchor: Bool) {
         guard snapshot.session != 0 else { return }
-        let previousCaret = sameDraftAnchor && owner === controller && !rows.isEmpty ? caret : nil
+        let previousCaret = sameDraftAnchor && owner === controller && !rows.isEmpty
+            && (held?.permits(snapshot) ?? true) ? caret : nil
         if previousCaret == nil { clear() }
         owner = controller
         stamp = snapshot
+        #if BORNO_TESTING
+        testReceivedCount = nil
+        #endif
         if let previousCaret {
-            // Revoke old buttons and update the existing literal label
-            // without allocating a view or doing positioning in a key callback.
+            // Update the existing literal label immediately without
+            // allocating a card, resizing, or positioning in a key callback.
             rows = [.typed(literal)]
             caret = previousCaret
             highlight = 0
@@ -142,9 +184,16 @@ final class BornoCandidateService: NSObject {
     }
 
     func preferencesChanged() { clear() }
+    func secureInputBegan() {
+        if owner != nil || stamp != nil || held != nil { clear() }
+    }
+
+    func activated(_ controller: BornoInputController) {
+        if owner !== controller, owner != nil || stamp != nil || held != nil { clear() }
+    }
 
     func dismissIfOrphaned() {
-        if owner == nil, stamp != nil { clear() }
+        if owner == nil, stamp != nil || held != nil { clear() }
     }
 
     /// Keyboard candidate handling applies only when there are real choices.
@@ -154,13 +203,15 @@ final class BornoCandidateService: NSObject {
     }
 
     func move(for controller: BornoInputController, delta: Int, at rect: NSRect) -> Bool {
-        guard current(for: controller) != nil else { return false }
+        guard let expected = current(for: controller) else { return false }
         guard delta > 0 || highlight > 0 else { return false }
         let oldHighlight = highlight
         navigated = true
         highlight = max(0, min(highlight + delta, rows.count - 1))
         caret = rect
-        guard paint() else { clear(); return false }
+        let painted = paint()
+        guard current(for: controller) == expected else { return true }
+        guard painted else { clear(); return false }
         if oldHighlight != highlight, let element = panel?.contentView {
             let announcement = "\(highlight + 1) of \(rows.count): \(rows[highlight].spoken)"
             NSAccessibility.post(element: element, notification: .announcementRequested,
@@ -215,7 +266,24 @@ final class BornoCandidateService: NSObject {
         hideVisible()
     }
 
+    private func stopHolding() {
+        held?.expiry.invalidate()
+        held = nil
+    }
+
+    @objc private func expireHeldRows(_ timer: Timer) {
+        guard held?.expiry === timer else { return }
+        guard let owner, let stamp, let input = owner.candidateSource(for: stamp) else {
+            clear()
+            return
+        }
+        // This watchdog is independent of edits and worker polling. Let a
+        // still-pending current result arrive, but no longer display old rows.
+        finishRefresh(with: input, for: owner, stamp: stamp)
+    }
+
     private func hideVisible() {
+        stopHolding()
         if !rows.isEmpty { trace.record(.candidateHidden) }
         rows = []
         caret = nil
@@ -223,6 +291,7 @@ final class BornoCandidateService: NSObject {
         highlight = 0
         navigated = false
         announcedChoice = nil
+        panel?.revokeChoices(holding: false)
         panel?.orderOut(nil)
         panel?.contentView = nil
     }
@@ -255,14 +324,8 @@ final class BornoCandidateService: NSObject {
                 else { trace.record(.candidateUnpositioned); clear() }
                 return
             }
-            let literal = BornoCandidateRow.typed(input.literal)
-            let emoji = geometry.alternatesAllowed && input.emojiEnabled
-                ? BornoEmoji.suggestion(for: input.literal) : nil
-            let preview: [BornoCandidateRow] = if let emoji { [literal, emoji] } else { [literal] }
-            if needsPanelPaint || rows != preview || caret != geometry.rect {
-                guard show(preview, at: geometry.rect, keepingSelection: true)
-                    || show([literal], at: geometry.rect) else { clear(); return }
-            }
+            guard showOrHoldPreview(input, stamp: stamp, at: geometry) else { clear(); return }
+            if self.owner !== owner || self.stamp != stamp { return }
             if geometry.alternatesAllowed { arm(.submit(3), after: 0.001) }
             else if Self.caretRetry.indices.contains(step) {
                 arm(.preview(step + 1), after: Self.caretRetry[step])
@@ -271,15 +334,34 @@ final class BornoCandidateService: NSObject {
         case .submit(let retries):
             // No key-handler wait. Typed preview above does not depend on
             // worker allocation, supported query vocabulary, or a ready index.
-            guard let worker = prepareWorker() else { trace.record(.candidateWorkerUnavailable); return }
+            guard let worker = prepareWorker() else {
+                trace.record(.candidateWorkerUnavailable)
+                finishRefresh(with: input, for: owner, stamp: stamp)
+                return
+            }
             switch input.bridge.submitCandidates(to: worker, stamp: stamp) {
             case BORNO_OK: arm(.receive(Self.workerPollLimit), after: 0.006)
             case BORNO_CANDIDATE_BUSY where retries > 0: arm(.submit(retries - 1), after: 0.006)
-            default: trace.record(.candidateWorkerUnavailable)
+            default:
+                trace.record(.candidateWorkerUnavailable)
+                finishRefresh(with: input, for: owner, stamp: stamp)
             }
 
         case .receive(let retries):
-            guard let worker else { return }
+            guard let worker else { finishRefresh(with: input, for: owner, stamp: stamp); return }
+            if let held, ProcessInfo.processInfo.systemUptime >= held.recheckAfter {
+                // A slow search must not leave its placeholder over a field
+                // that moved in place without giving IMK another key event.
+                // Reuse the existing timer; a fast result needs no extra read.
+                let geometry = owner.candidateAnchor(for: stamp)
+                guard self.owner === owner, self.stamp == stamp else { return }
+                if let geometry {
+                    guard showOrHoldPreview(input, stamp: stamp, at: geometry) else { clear(); return }
+                } else {
+                    hideVisible()
+                }
+                guard self.owner === owner, self.stamp == stamp else { return }
+            }
             let delay: TimeInterval = retries > 40 ? 0.008 : (retries > 20 ? 0.028 : 0.065)
             #if BORNO_TESTING
             if ProcessInfo.processInfo.systemUptime < testDeferReceiveUntil, retries > 0 {
@@ -287,26 +369,40 @@ final class BornoCandidateService: NSObject {
                 return
             }
             #endif
-            guard let result = borno_candidates_take(worker) else {
+            func pollAgain() {
                 if retries > 0 { arm(.receive(retries - 1), after: delay) }
-                else { trace.record(.candidateTimeout); borno_candidates_invalidate(worker) }
+                else {
+                    trace.record(.candidateTimeout)
+                    borno_candidates_invalidate(worker)
+                    finishRefresh(with: input, for: owner, stamp: stamp)
+                }
+            }
+            guard let result = borno_candidates_take(worker) else { pollAgain(); return }
+            defer { borno_candidates_release(result) }
+            guard BornoCandidateStamp(borno_candidates_token(result),
+                                      settings: borno_candidates_result_settings(result)) == stamp
+            else { pollAgain(); return } // a stale result is not an empty current result
+            let count = borno_candidates_count(result)
+            let literalBytes = borno_candidates_text(result, 0)
+            guard (1...5).contains(count), (1...192).contains(literalBytes.len), let literalPtr = literalBytes.data,
+                  UnsafeBufferPointer(start: literalPtr, count: literalBytes.len)
+                    .elementsEqual(input.literal.utf8) else {
+                finishRefresh(with: input, for: owner, stamp: stamp)
                 return
             }
-            defer { borno_candidates_release(result) }
-            let count = borno_candidates_count(result)
-            guard BornoCandidateStamp(borno_candidates_token(result),
-                                      settings: borno_candidates_result_settings(result)) == stamp,
-                  (2...5).contains(count) else { return } // leave the typed row visible
-            let literalBytes = borno_candidates_text(result, 0)
-            guard (1...192).contains(literalBytes.len), let literalPtr = literalBytes.data,
-                  UnsafeBufferPointer(start: literalPtr, count: literalBytes.len)
-                    .elementsEqual(input.literal.utf8) else { return }
+            #if BORNO_TESTING
+            testReceivedCount = count
+            #endif
+            // Count one is a real completed lookup with no dictionary extras.
             var options = [BornoCandidateRow.typed(input.literal)]
             for i in 1..<count {
                 let bytes = borno_candidates_text(result, i)
                 guard (1...192).contains(bytes.len), let pointer = bytes.data,
                       let word = String(bytes: UnsafeBufferPointer(start: pointer, count: bytes.len),
-                                        encoding: .utf8) else { return }
+                                        encoding: .utf8) else {
+                    finishRefresh(with: input, for: owner, stamp: stamp)
+                    return
+                }
                 if !options.contains(where: { $0.text == word }) { options.append(.word(word)) }
             }
             // Retain the four dictionary slots. The optional emoji is a
@@ -320,6 +416,48 @@ final class BornoCandidateService: NSObject {
         }
     }
 
+    private func finishRefresh(with input: BornoCandidateInput, for owner: BornoInputController,
+                               stamp: BornoCandidateStamp) {
+        // Normally the verified current preview still stands if no rows
+        // were held. Only a visible placeholder needs a second geometry read.
+        guard held != nil else { return }
+        let geometry = owner.candidateAnchor(for: stamp)
+        guard self.owner === owner, self.stamp == stamp else { return }
+        guard let geometry else { hideVisible(); return }
+        if !showPreview(input, at: geometry) { clear() }
+    }
+
+    private func showOrHoldPreview(_ input: BornoCandidateInput, stamp: BornoCandidateStamp,
+                                   at geometry: BornoCandidateGeometry) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if var held, geometry.alternatesAllowed, held.permits(stamp), now < held.deadline,
+           BornoCandidateWindow.sameCaretLine(held.line, geometry.rect), panel?.isVisible == true {
+            // The staged literal is already visible. Keep the card’s exact
+            // geometry and original deadline, even across another key.
+            held.recheckAfter = now + Self.holdRecheck
+            self.held = held
+            caret = geometry.rect
+            if now >= held.deadline - Self.holdLimit + Self.holdRecheck {
+                // Do not flash a busy label for an ordinary one-frame lookup.
+                panel?.showRefreshHint()
+            }
+            return true
+        }
+        return showPreview(input, at: geometry)
+    }
+
+    private func showPreview(_ input: BornoCandidateInput, at geometry: BornoCandidateGeometry) -> Bool {
+        let wasHolding = held != nil
+        stopHolding()
+        let literal = BornoCandidateRow.typed(input.literal)
+        let emoji = geometry.alternatesAllowed && input.emojiEnabled
+            ? BornoEmoji.suggestion(for: input.literal) : nil
+        let preview = [literal] + (emoji.map { [$0] } ?? [])
+        return (!wasHolding && !needsPanelPaint && rows == preview && caret == geometry.rect)
+            || show(preview, at: geometry.rect, keepingSelection: true)
+            || (preview.count > 1 && show([literal], at: geometry.rect))
+    }
+
     private func promote(_ options: [BornoCandidateRow], for owner: BornoInputController,
                          stamp: BornoCandidateStamp, retries: Int) {
         let geometry = owner.candidateAnchor(for: stamp)
@@ -331,6 +469,8 @@ final class BornoCandidateService: NSObject {
             else { trace.record(.candidateUnpositioned); clear() }
             return
         }
+        let wasHolding = held != nil
+        stopHolding()
         if geometry.alternatesAllowed {
             var preferred: String?
             let prefs = BornoPreferences.shared
@@ -348,7 +488,7 @@ final class BornoCandidateService: NSObject {
             }
         }
         // A caret-only report retains a literal until the mark is verified.
-        if rows.count != 1 || caret != geometry.rect || panel?.isVisible == false {
+        if wasHolding || needsPanelPaint || rows.count != 1 || caret != geometry.rect || panel?.isVisible == false {
             if !show([options[0]], at: geometry.rect) { clear(); return }
         }
         if !geometry.alternatesAllowed && retries > 0 {
@@ -357,6 +497,7 @@ final class BornoCandidateService: NSObject {
     }
 
     private func show(_ next: [BornoCandidateRow], at rect: NSRect, keepingSelection: Bool = false, preferred: String? = nil) -> Bool {
+        let expected = stamp
         let priorRows = rows
         let priorHighlight = highlight
         let priorCaret = caret
@@ -367,7 +508,11 @@ final class BornoCandidateService: NSObject {
         highlight = deliberate.flatMap { next.firstIndex(of: $0) }
             ?? preferred.flatMap { value in next.firstIndex(where: { $0.kind == .word && $0.text == value }) }
             ?? 0
-        guard paint() else {
+        let painted = paint()
+        // A superseding callback already owns the card and timer. Neither a
+        // fallback paint nor state rollback may fight that new composition.
+        guard stamp == expected else { return true }
+        guard painted else {
             rows = priorRows
             highlight = priorHighlight
             caret = priorCaret
@@ -471,9 +616,26 @@ final class BornoCandidateWindow: NSPanel {
         return NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
     }
 
+    static func sameCaretLine(_ from: NSRect, _ to: NSRect) -> Bool {
+        guard abs(from.minY - to.minY) <= 2, abs(from.maxY - to.maxY) <= 2,
+              abs(from.midX - to.midX) <= 110 else { return false }
+        return NSScreen.screens.contains {
+            $0.frame.contains(NSPoint(x: from.midX, y: from.midY))
+                && $0.frame.contains(NSPoint(x: to.midX, y: to.midY))
+        }
+    }
+
+    func revokeChoices(holding: Bool) {
+        if !ignoresMouseEvents { ignoresMouseEvents = true }
+        (contentView as? BornoCandidateCard)?.revokeChoices(holding: holding)
+    }
+
     func stageLiteral(_ text: String) {
-        ignoresMouseEvents = true
         (contentView as? BornoCandidateCard)?.stageLiteral(text)
+    }
+
+    func showRefreshHint() {
+        (contentView as? BornoCandidateCard)?.showRefreshHint()
     }
 
     func present(rows: [BornoCandidateRow], highlight: Int, caret: NSRect, remembered: Bool = false,
@@ -556,6 +718,10 @@ final class BornoCandidateWindow: NSPanel {
                 marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
                 row.addSubview(marker)
                 if i == 0 { panel.previewMarker = marker }
+                else {
+                    panel.selectedAlternate = row
+                    panel.selectedAlternateMarker = marker
+                }
             }
             let bengali = BornoTypography.bengali(size: 18, emphasis: selected)
             switch entry.kind {
@@ -570,20 +736,28 @@ final class BornoCandidateWindow: NSPanel {
                 panel.previewRow = row
             case .word:
                 let picked = remembered && selected
-                row.addSubview(label(entry.text, NSRect(x: 13, y: 3, width: picked ? 180 : 268, height: 26),
-                                     bengali, .labelColor, decorative: true))
-                if picked { row.addSubview(badge("Remembered", at: NSRect(x: 202, y: 7, width: 79, height: 20))) }
+                let text = label(entry.text, NSRect(x: 13, y: 3, width: picked ? 180 : 268, height: 26),
+                                 bengali, .labelColor, decorative: true)
+                row.addSubview(text)
+                if selected { panel.selectedAlternateLabel = text }
+                if picked {
+                    let mark = badge("Remembered", at: NSRect(x: 202, y: 7, width: 79, height: 20))
+                    row.addSubview(mark)
+                    panel.rememberedBadge = mark
+                }
             case .emoji(let title):
                 row.addSubview(label(entry.text, NSRect(x: 13, y: 4, width: 39, height: 26),
                                      .systemFont(ofSize: 20), .labelColor, decorative: true))
-                row.addSubview(label(title, NSRect(x: 57, y: 6, width: 171, height: 22),
-                                     BornoTypography.bengali(size: 15, emphasis: selected),
-                                     .labelColor, decorative: true))
+                let caption = label(title, NSRect(x: 57, y: 6, width: 171, height: 22),
+                                    BornoTypography.bengali(size: 15, emphasis: selected),
+                                    .labelColor, decorative: true)
+                row.addSubview(caption)
+                if selected { panel.selectedAlternateLabel = caption }
                 row.addSubview(badge("Emoji", at: NSRect(x: 236, y: 7, width: 45, height: 20)))
             }
             if i > 0 {
-                panel.hideDuringEdit.append(row)
                 let action = BornoCandidateButton(frame: row.bounds) { onChoose?(i) }
+                panel.alternateButtons.append(action)
                 action.setAccessibilityLabel(entry.spoken)
                 action.setAccessibilityHelp("Inserts this recommendation into the current composing word.")
                 if selected { action.setAccessibilityValue(remembered ? "Remembered choice. Return inserts; Space keeps your spelling." : "Selected") }
@@ -602,7 +776,7 @@ final class BornoCandidateWindow: NSPanel {
                              .systemFont(ofSize: 11), .secondaryLabelColor, decorative: true)
             panel.addSubview(separator)
             panel.addSubview(hint)
-            panel.hideDuringEdit.append(contentsOf: [separator, hint])
+            panel.navigationHint = hint
         }
         return panel
     }
@@ -612,15 +786,19 @@ private final class BornoCandidateCard: NSView {
     weak var previewRow: NSView?
     weak var previewMarker: NSView?
     weak var literalField: NSTextField?
-    var hideDuringEdit: [NSView] = []
-    private var staged = false
+    var alternateButtons: [BornoCandidateButton] = []
+    weak var navigationHint: NSTextField?
+    weak var selectedAlternate: NSView?
+    weak var selectedAlternateMarker: NSView?
+    weak var selectedAlternateLabel: NSTextField?
+    weak var rememberedBadge: NSView?
 
     /// Reuse the card, first row, badge and accessible literal throughout one
     /// composition. Only the alternate controls belong to a new stamped result.
     func update(from next: BornoCandidateCard) {
         guard let row = previewRow, let literal = literalField,
               let incoming = next.previewRow, let field = next.literalField else { return }
-        staged = false
+        revokeChoices(holding: false)
         let children = next.accessibilityChildren() ?? []
         subviews.filter { $0 !== row }.forEach { $0.removeFromSuperview() }
         frame.size = next.frame.size
@@ -635,7 +813,12 @@ private final class BornoCandidateCard: NSView {
         literal.stringValue = field.stringValue
         literal.font = field.font
         literal.setAccessibilityLabel(field.accessibilityLabel())
-        hideDuringEdit = next.hideDuringEdit
+        alternateButtons = next.alternateButtons
+        navigationHint = next.navigationHint
+        selectedAlternate = next.selectedAlternate
+        selectedAlternateMarker = next.selectedAlternateMarker
+        selectedAlternateLabel = next.selectedAlternateLabel
+        rememberedBadge = next.rememberedBadge
         for item in next.subviews where item !== incoming {
             item.removeFromSuperview()
             addSubview(item)
@@ -644,14 +827,37 @@ private final class BornoCandidateCard: NSView {
         setAccessibilityChildren([literal] + children.dropFirst())
     }
 
-    func stageLiteral(_ text: String) {
-        if !staged {
-            staged = true
-            hideDuringEdit.forEach { $0.isHidden = true }
-            setAccessibilityHelp(nil)
-            setAccessibilityLabel("Borno word choices")
-            if let field = literalField { setAccessibilityChildren([field]) }
+    /// The frozen labels are still drawn at their ordinary opacity and
+    /// position. Remove the controls and stale selection cues entirely.
+    func revokeChoices(holding: Bool) {
+        guard !alternateButtons.isEmpty else { return }
+        alternateButtons.forEach {
+            $0.revoke()
+            $0.removeFromSuperview()
         }
+        alternateButtons.removeAll(keepingCapacity: true)
+        setAccessibilityHelp(nil)
+        if let field = literalField { setAccessibilityChildren([field]) }
+        if holding {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            selectedAlternate?.layer?.backgroundColor = nil
+            selectedAlternateMarker?.removeFromSuperview()
+            if let field = selectedAlternateLabel, let size = field.font?.pointSize {
+                field.font = BornoTypography.bengali(size: size)
+            }
+            rememberedBadge?.removeFromSuperview()
+        }
+    }
+
+    func showRefreshHint() {
+        if let navigationHint, navigationHint.stringValue != "Updating suggestions…" {
+            navigationHint.stringValue = "Updating suggestions…"
+        }
+    }
+
+    func stageLiteral(_ text: String) {
         literalField?.stringValue = text
         literalField?.setAccessibilityLabel("Preview: \(text)")
     }
@@ -660,7 +866,7 @@ private final class BornoCandidateCard: NSView {
 /// A real AppKit control for VoiceOver and mouse activation without making
 /// the suggestion window the key window or stealing a client's focus.
 private final class BornoCandidateButton: NSButton {
-    private let choose: @MainActor () -> Void
+    private var choose: (@MainActor () -> Void)?
 
     init(frame: NSRect, choose: @escaping @MainActor () -> Void) {
         self.choose = choose
@@ -676,5 +882,24 @@ private final class BornoCandidateButton: NSButton {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    @objc private func invoke(_ sender: Any?) { choose() }
+    func revoke() {
+        choose = nil
+        target = nil
+        action = nil
+        isEnabled = false
+        setAccessibilityElement(false)
+        setAccessibilityLabel(nil)
+        setAccessibilityHelp(nil)
+        setAccessibilityValue(nil)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, let choose else { return false }
+        choose()
+        return true
+    }
+
+    @objc private func invoke(_ sender: Any?) {
+        if isEnabled { choose?() }
+    }
 }

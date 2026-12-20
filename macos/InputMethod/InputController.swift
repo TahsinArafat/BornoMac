@@ -233,7 +233,10 @@ final class BornoInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         guard Thread.isMainThread, state != .closed else { return }
-        if secureInput() { trace.stop(.captureStoppedSecure) }
+        if secureInput() {
+            trace.stop(.captureStoppedSecure)
+            candidates.secureInputBegan()
+        }
         trace.record(.activationCalled)
         let requested = host(from: sender)?.object
         // Sender-less activations can still bind a different current client.
@@ -244,6 +247,7 @@ final class BornoInputController: IMKInputController {
             trace.record(.bindingPending)
             return
         }
+        candidates.activated(self)
         if state == .active, clientObject === object { return }
         let ownRetiredMark: RetiredMark?
         if (state == .suspended || state == .awaitingConfirmedBinding), let handoff,
@@ -340,6 +344,7 @@ final class BornoInputController: IMKInputController {
         guard Thread.isMainThread, let event, event.type == .keyDown else { return false }
         if secureInput() {
             trace.stop(.captureStoppedSecure)
+            candidates.secureInputBegan()
             if !inHostTransaction, let host = host(from: sender), isOwner(host.object, epoch: epoch) {
                 invalidateComposition()
             }
@@ -401,7 +406,7 @@ final class BornoInputController: IMKInputController {
         }
         guard isOwner(host.object, epoch: expectedEpoch) else { return false }
         switch key {
-        case .text, .physical, .backspace:
+        case .text where Self.couldBePhonetic(key), .physical, .backspace:
             candidates.beginEdit(for: self)
             defer { candidates.endEdit(for: self) }
             consumed = transact(key, client: host.client, object: host.object, securedAtEntry: true)
@@ -481,6 +486,20 @@ final class BornoInputController: IMKInputController {
                 && draft?.revision == stamp.composition
                 && preferences.snapshot.generation == stamp.settings
         }
+        func sameBinding() -> Bool {
+            let bound = frameworkBoundClient()
+            // A known new platform binding revokes the panel even if its
+            // normal activation callback has not arrived yet.
+            guard current() else { return false }
+            if let bound, bound !== host.object {
+                // A confirmed rebind is not a missing rectangle. Do not
+                // leave a result alive through a quick A → B → A switch.
+                candidates.dismiss(for: self)
+                return false
+            }
+            return true
+        }
+        guard sameBinding() else { return nil }
 
         let report = Self.report(host.client.markedRange())
         guard current() else { return nil }
@@ -525,6 +544,7 @@ final class BornoInputController: IMKInputController {
             let rect = host.client.firstRect(forCharacterRange: range, actualRange: nil)
             guard current() else { return nil }
             if Self.usableCaret(rect) {
+                guard sameBinding() else { return nil }
                 return BornoCandidateGeometry(rect: rect.standardized, alternatesAllowed: verifiedSpan != nil)
             }
         }
@@ -534,7 +554,7 @@ final class BornoInputController: IMKInputController {
         // when there is no inline range. An absolute index fails after text.
         var line = NSRect.zero
         _ = host.client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
-        guard current(), Self.usableCaret(line) else { return nil }
+        guard Self.usableCaret(line), sameBinding() else { return nil }
         return BornoCandidateGeometry(rect: line.standardized, alternatesAllowed: verifiedSpan != nil)
     }
 
@@ -704,6 +724,7 @@ final class BornoInputController: IMKInputController {
                     literal: edit.text, sameDraftAnchor: sameAnchor)
             }
         case BORNO_EDIT_CLEAR_MARK:
+            candidates.dismiss(for: self)
             if draft?.text.isEmpty == false {
                 // With neither an observed mark nor a known collapsed caret,
                 // an empty replacement could delete an unrelated selection.
@@ -721,6 +742,7 @@ final class BornoInputController: IMKInputController {
             }
         case BORNO_EDIT_INSERT:
             guard !edit.text.isEmpty else { invalidateComposition(); return false }
+            candidates.dismiss(for: self)
             // Reset before invoking the client in case it asks for another commit.
             let finalText: String
             if let explicitChoice {

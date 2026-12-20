@@ -21,6 +21,7 @@ from beta_installer import BetaInstallerError, COMPONENTS, HOME_DOMAIN, build_be
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTDIR = ROOT / "build" / "release-preflight"
+PUBLIC_RELEASE_URL = "https://github.com/TahsinArafat/BornoMac/releases/tag"
 BUNDLES = {
     "Borno.app": ("org.borno.inputmethod.Borno", "Borno"),
     "Borno Guide.app": ("org.borno.guide.Borno", "BornoGuide"),
@@ -219,9 +220,10 @@ def stage_public_assets(result: Path, base: str, image: Path, archive: Path,
 
 def install_note(version: str, build: str, beta_tag: str | None = None) -> str:
     label = f"{beta_tag[1:]} unsigned beta" if beta_tag else f"{version} local preflight"
+    release = f"[Release notes and checksums]({PUBLIC_RELEASE_URL}/{beta_tag})\n\n" if beta_tag else ""
     return f"""# Borno {label} (build {build})
 
-**Test build only.** Both apps are ad-hoc signed, not Developer ID-signed or
+{release}**Test build only.** Both apps are ad-hoc signed, not Developer ID-signed or
 notarized. A downloaded copy can be blocked by macOS. If it is blocked, stop;
 do not disable Gatekeeper or remove quarantine. Nothing here automatically
 installs or enables an input source.
@@ -247,7 +249,7 @@ press **Return**, and double-click **Borno Guide**. This is not the shared
 `/Applications/` folder. You can use the Guide without enabling Borno.
 
 If Borno is already selected in the macOS Input menu, reopen that menu and
-choose **Layout Guide…**.
+choose **Layout Guide…** to view the layout reference in Borno’s panel.
 
 ## Uninstall
 
@@ -273,9 +275,10 @@ Test with a synthetic word in a blank document before replacing a stable copy.
 
 def installer_note(version: str, build: str, beta_tag: str | None = None) -> str:
     label = beta_tag[1:] if beta_tag else version
+    release = f"Release notes and checksums: {PUBLIC_RELEASE_URL}/{beta_tag}\n\n" if beta_tag else ""
     return f"""Borno {label} (build {build}): unsigned beta for testing
 
-This .pkg is unsigned, and neither it nor its apps are notarized. The apps
+{release}This .pkg is unsigned, and neither it nor its apps are notarized. The apps
 have local ad-hoc signatures. A downloaded copy can be blocked by macOS.
 If it is blocked, stop. Do not disable Gatekeeper or strip quarantine.
 This test does not replace a signed public release.
@@ -302,7 +305,7 @@ FIND BORNO GUIDE
 3. Double-click Borno Guide. You do not need to enable Borno to use it.
 
 If Borno is already selected in the macOS Input menu, reopen that menu and
-choose “Layout Guide…”.
+choose Layout Guide… to view the layout reference in Borno’s panel.
 
 UNINSTALL
 

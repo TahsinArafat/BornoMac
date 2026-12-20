@@ -41,18 +41,19 @@ Developer ID signatures or notarization. From a clean Apple Silicon
 checkout of the exact public source commit intended for the tag, run:
 
 ```sh
-make release-stage-public-beta RELEASE_BETA=1
+make release-stage-public-beta RELEASE_BETA=2
 ```
 
-For **v0.4.1-beta.1 (build 10)**, the target stages just these downloads under
-`build/release-preflight/Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED-PKG/public-assets/`:
+For **v0.4.1-beta.2 (build 11)**, the target stages just these downloads under
+`build/release-preflight/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-PKG/public-assets/`:
 
-- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED.dmg`: the unsigned
+- `Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg`: the unsigned
   Home-only installer and its offline install/uninstall guide.
-- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
+- `Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
   and the offline manual install/uninstall guide.
 - `SHA256SUMS`: checksums for those two exact downloads.
 
+The guides in the staged ZIP and DMG link to that exact beta’s release page.
 Staging does not create a tag, upload files or publish a GitHub release.
 Review the exact assets and their notices, confirm that `ReleaseInfo.json`
 in the ZIP matches the intended public source commit and tree, and verify

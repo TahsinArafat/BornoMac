@@ -93,6 +93,17 @@ class PrivacyAndArchiveTests(unittest.TestCase):
                 stage_public_assets(result, public_asset_base(public_beta_tag("0.4.1", "1"), "10"),
                                     image, archive, markers([]))
 
+    def test_only_public_notes_link_to_their_exact_beta_release(self):
+        tag = public_beta_tag("0.4.1", "2")
+        url = "https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2"
+        for note in (install_note, installer_note):
+            with self.subTest(note=note.__name__):
+                public = note("0.4.1", "11", tag)
+                self.assertIn("0.4.1-beta.2", public.splitlines()[0])
+                self.assertIn("(build 11)", public.splitlines()[0])
+                self.assertIn(url, public.splitlines()[2])
+                self.assertNotIn("https://", note("0.4.1", "11"))
+
     def test_both_downloads_explain_guide_path_and_retained_uninstall(self):
         for note in (install_note("0.4.1", "10"), installer_note("0.4.1", "10")):
             with self.subTest(note=note.splitlines()[0]):
@@ -104,6 +115,7 @@ class PrivacyAndArchiveTests(unittest.TestCase):
                 self.assertIn("not the shared", guide)
                 self.assertIn("Input menu", guide)
                 self.assertIn("Layout Guide…", guide)
+                self.assertIn("Borno’s panel", guide)
                 self.assertIn("without enabling Borno" if note.startswith("#") else
                               "do not need to enable Borno", guide)
                 uninstall = note[end:]

@@ -9,14 +9,14 @@ Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do diffe
 
 ## Download or build
 
-On [GitHub Releases](https://github.com/TahsinArafat/BornoMac/releases), look for **0.4.1 beta.1 (build 10)**:
+[Borno 0.4.1 beta 2 (build 11)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2) has two downloads:
 
-- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED.dmg` contains the beta installer and instructions.
-- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED-MANUAL.zip` contains both apps for manual copying.
+- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
+- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
 
 If those downloads aren’t listed, use a local build from the [README](../README.md#build-locally). Do not use GitHub’s **Source code** ZIP as an installer; it doesn’t contain runnable apps.
 
-Keep `SHA256SUMS` with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
+Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
 
 **The beta is unsigned and unnotarized.** The two apps have local ad-hoc signatures. macOS may block a transferred copy. If it does, stop and use a build made locally from source; don’t disable Gatekeeper, remove quarantine, or grant extra permissions. Manual copying is a different installation route, not a way around macOS security.
 
@@ -40,7 +40,7 @@ The beta installer puts **Borno Guide** in your home Applications folder, not in
 2. Enter `~/Applications/` and press **Return**.
 3. Double-click **Borno Guide**.
 
-If you kept the Guide elsewhere after extracting the manual ZIP, open it from that location instead. If Borno is already selected in the macOS Input menu, reopen that menu and choose **Layout Guide…**.
+If you kept the Guide elsewhere after extracting the manual ZIP, open it from that location instead. If Borno is already selected in the macOS Input menu, reopen that menu and choose **Layout Guide…** to see the layout reference without opening the standalone app.
 
 ## Enable Borno and pick a layout
 
@@ -55,7 +55,7 @@ If Borno isn’t listed after copying, save your work and sign out and back in b
 Open **Borno Guide.app**. In **Overview**, choose **Try a sample** to preview **আমি বাংলা** with the Borno engine, or **Browse layouts** to pick another layout. **Set Up** explains installation, activation, and removal.
 
 - For **Borno, Avro, or Khipro**, click a word, vowel, or consonant example. To enter your own Roman keys in the practice field, select **ABC** in macOS first.
-- For **Jatiya and Probhat**, choose **Base**, **Shift**, **Right Option**, or **Shift + Right Option**, then click keys on the map.
+- For **Jatiya and Probhat**, click the practice field and type on your physical keyboard. Hold **Shift** or **Right Option** to reach other characters, or choose a modifier layer and click keys on the map.
 - To open the same reference from the installed keyboard, choose **Layout Guide…** in Borno’s input menu or Preferences. These options do not exist in the older 0.4.0 RC1 build.
 
 The Guide’s layout picker changes only what you see in that window. It does not change the installed layout or test that other apps route your keystrokes to Borno.
@@ -64,7 +64,7 @@ The Guide’s layout picker changes only what you see in that window. It does no
 
 With **Borno Phonetic** selected, type `bhalo` in a regular text field and pause. The first row, **ভাল**, shows what you typed. If **ভালো** is offered, select it with the arrow keys, then press **Return** to apply it. **Space** or Return without a selected alternative keeps your spelling. Alternatives won’t appear for every word or in every field.
 
-In beta.1, type `kanna` (**কান্না**) in Borno Phonetic to try an emoji suggestion. To insert 😢, select it and press **Return**, or click its row. Space or ordinary Return keeps the Bengali word. Turn off **Emoji suggestions** in Borno’s input menu to keep word suggestions only.
+Type `kanna` (**কান্না**) in Borno Phonetic to try an emoji suggestion. To insert 😢, select it and press **Return**, or click its row. Space or ordinary Return keeps the Bengali word. Turn off **Emoji suggestions** in Borno’s input menu to keep word suggestions only.
 
 To turn all suggestions off, open **Borno Preferences…** from Borno’s input menu and turn off **Show offline suggestions in composing layouts**. This doesn’t affect how the layouts convert keys to text. See [how suggestions work](../SUGGESTIONS.md).
 

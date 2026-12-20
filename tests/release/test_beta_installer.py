@@ -146,7 +146,7 @@ class BetaInstallerTests(unittest.TestCase):
         self.assertLess(finish.index("<h1>Open Borno Guide</h1>"),
                         finish.index("<h2>Enable the keyboard (optional)</h2>"))
         for action in ("⇧⌘G (Shift–Command–G)", "Go → Go to Folder", "Double-click",
-                       "You do not need to enable the keyboard", "Layout Guide…"):
+                       "You do not need to enable the keyboard", "Layout Guide…", "Borno’s panel"):
             self.assertIn(action, finish)
 
 

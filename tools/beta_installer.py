@@ -135,7 +135,7 @@ def installer_resources(version: str, build: str) -> dict[str, str]:
             "add Borno. If it does not appear, save your work and sign out and back in before "
             "retrying. The installer does not sign you out.</p>"
             "<p>Once Borno is selected in the macOS Input menu, reopen the menu and choose "
-            "<strong>Layout Guide…</strong> to open the same Guide.</p>"
+            "<strong>Layout Guide…</strong> to view the layout reference in Borno’s panel.</p>"
             "<p>To roll back, switch to another input source before restoring your own backup.</p>",
         ),
     }

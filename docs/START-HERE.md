@@ -9,14 +9,14 @@ Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do diffe
 
 ## Download or build
 
-[Borno 0.4.1 beta 2 (build 11)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2) has two downloads:
+[Borno 0.4.2 beta 1 (build 13)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.1) has two downloads:
 
-- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
-- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
+- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
+- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
 
 If those downloads aren’t listed, use a local build from the [README](../README.md#build-locally). Do not use GitHub’s **Source code** ZIP as an installer; it doesn’t contain runnable apps.
 
-Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
+Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
 
 **The beta is unsigned and unnotarized.** The two apps have local ad-hoc signatures. macOS may block a transferred copy. If it does, stop and use a build made locally from source; don’t disable Gatekeeper, remove quarantine, or grant extra permissions. Manual copying is a different installation route, not a way around macOS security.
 
@@ -68,6 +68,8 @@ Type `kanna` (**কান্না**) in Borno Phonetic to try an emoji suggesti
 
 To turn all suggestions off, open **Borno Preferences…** from Borno’s input menu and turn off **Show offline suggestions in composing layouts**. This doesn’t affect how the layouts convert keys to text. See [how suggestions work](../SUGGESTIONS.md).
 
+**Stable preview and optional memory:** The top row is always labeled **Preview**; `matrrivasha` keeps **মাতৃভাশা** there and offers **মাতৃভাষা** below. In **Borno Preferences… → Remember my word choices on this Mac**, opt in to preselect a dictionary word you explicitly chose when you repeat the exact spelling in that layout. Return accepts the visible highlight; Space keeps your literal. **Forget choices** or turning memory off erases the saved choices.
+
 ## Update or roll back
 
 1. Select **ABC** or another keyboard before replacing Borno. Quit Borno Guide if it is open.
@@ -83,7 +85,7 @@ To roll back, switch away from Borno, move the new apps out, and restore your ba
 3. In Finder, move only your installed **Borno.app** to Trash. It is normally in `~/Library/Input Methods/`. If you no longer need the Guide, move the installed **Borno Guide.app** to Trash too. It is normally in `~/Applications/` if you used the `.pkg`, or wherever you placed it manually. Don’t remove the folders themselves or any other keyboard.
 4. If Borno still appears in the input menu, save your work and sign out and back in.
 
-You don’t need to delete preferences. Leave your backup outside Input Methods if you might want to [restore it](#update-or-roll-back).
+If you enabled word-choice memory and want to erase it, select **Forget choices** in Borno Preferences before removal. You don’t need to delete preferences. Leave your backup outside Input Methods if you might want to [restore it](#update-or-roll-back).
 
 ## First-key delay
 

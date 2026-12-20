@@ -26,6 +26,38 @@ const EMPTY_TOKEN: BornoCandidateToken = BornoCandidateToken {
 };
 
 #[no_mangle]
+unsafe extern "C" fn borno_session_choice_reading(
+    handle: *const BornoSession,
+    revision: u64,
+) -> Bytes {
+    // SAFETY: the single serialized caller holds a live session for this borrowed read.
+    let Some(handle) = (unsafe { handle.as_ref() }) else {
+        return Bytes::empty();
+    };
+    if handle.retired
+        || !matches!(
+            handle.session.profile(),
+            Profile::Borno | Profile::Avro | Profile::KhiproClassic
+        )
+    {
+        return Bytes::empty();
+    }
+    match handle.session.suggestion_input(revision) {
+        Some((raw, _))
+            if !raw.is_empty()
+                && raw.len() <= borno_lexicon::MAX_READING_BYTES
+                && raw.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            Bytes {
+                data: raw.as_ptr(),
+                len: raw.len(),
+            }
+        }
+        _ => Bytes::empty(),
+    }
+}
+
+#[no_mangle]
 unsafe extern "C" fn borno_candidates_create(
     version: u32,
     out: *mut *mut BornoCandidateWorker,

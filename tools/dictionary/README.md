@@ -83,3 +83,9 @@ class, p95 was 1.17 µs for full readings, 0.58 µs for two-key prefixes, and
 0.75 µs for Bengali written prefixes. The standalone benchmark's peak RSS
 was 37.6 MiB, including source text and temporary index construction. This
 is not the keyboard's steady-state footprint or time to show its panel.
+
+## Mac feedback audit (development branch)
+
+After building the two Rust libraries above, compile the synthetic spelling audit just as for the benchmark, replacing its source with `tools/dictionary/feedback_audit.rs`. Pass the packed TSV as its only argument. It uses published dictionary spellings, not user input.
+
+In one M4 run, the intended word appeared among at most four suggestions on **2,771/2,819** synthetic, one-substitution errors; the literal remained option one in **all 2,819**. The audit selects every seventeenth sorted dictionary word, replaces the first tested confusable letter or vowel sign making a non-dictionary spelling, and skips ineligible samples. This deliberately measures supported errors, **not general typing accuracy**. Core-only lookup p95 was 1.63 µs in that run, excluding cold load, AppKit, and screen drawing. On the separate unchanged set of 46 authored Roman inputs, target coverage including literal went from 22/46 to 24/46. Real-user typing speed and subjective smoothness still require feedback.

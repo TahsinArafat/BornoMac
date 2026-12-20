@@ -142,6 +142,11 @@ static void check_pack(const char *path, int fallback) {
         revision = out.revision;
         borno_edit_release(&out, sizeof(out));
     }
+    BornoBytes bounded = borno_session_choice_reading(s, revision);
+    const char *reading = fallback ? "bhalo" : "bangla";
+    assert(bounded.data && bounded.len == strlen(reading) && !memcmp(bounded.data, reading, bounded.len));
+    assert(!borno_session_choice_reading(s, revision - 1).data);
+    assert(!borno_session_choice_reading(NULL, revision).data);
     BornoCandidateToken token = {2, 4, revision};
     assert(borno_candidates_submit_settings(w, s, token, 0) == BORNO_INVALID);
     const struct timespec pause = {0, 2000000};

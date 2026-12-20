@@ -13,7 +13,7 @@ ICONS := $(BUILD)/icons
 PACK := data/bn/borno-bn-v1.tsv
 BORNOMALA := data/fonts/bornomala
 NOTICES := $(APP)/Contents/Resources/Notices
-AVRO_SOURCE := $(NOTICES)/Avro/corresponding-source
+AVRO_NOTICE := $(NOTICES)/Avro
 SMOKE_APP := $(BUILD)/smoke/BornoSmoke.app
 SMOKE_BIN := $(SMOKE_APP)/Contents/MacOS/Borno
 SMOKE_ID := org.borno.inputmethod.Borno.Smoke
@@ -73,22 +73,18 @@ pack-check:
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/dictionary/test_build.py
 
 resources:
-	mkdir -p "$(APP)/Contents/Resources/Lexicon" "$(NOTICES)/Khipro" "$(NOTICES)/XKB" \
-		"$(AVRO_SOURCE)/crates/borno-core/data/avro" "$(AVRO_SOURCE)/crates/borno-core/src/avro" \
-		"$(AVRO_SOURCE)/tools/layouts"
+	@test ! -e "$(AVRO_NOTICE)/corresponding-source" && \
+		test ! -e "$(GUIDE_APP)/Contents/Resources/Notices/Avro/corresponding-source" || \
+		(echo "This build folder contains an older Avro bundle; choose a new BUILD directory." >&2; exit 1)
+	mkdir -p "$(APP)/Contents/Resources/Lexicon" "$(NOTICES)/Khipro" "$(NOTICES)/XKB" "$(AVRO_NOTICE)"
+	cp LICENSE "$(NOTICES)/Borno-GPL-3.0-only.txt"
 	cp "$(PACK)" data/bn/borno-bn-v1.json data/bn/NOTICE.md "$(APP)/Contents/Resources/Lexicon/"
 	ditto "$(BORNOMALA)" "$(APP)/Contents/Resources/Fonts/Bornomala"
 	cp crates/borno-core/data/khipro/bn-khipro.mim crates/borno-core/data/khipro/NOTICE.md "$(NOTICES)/Khipro/"
 	cp crates/borno-core/data/fixed/PROVENANCE.md crates/borno-core/data/fixed/XKB-COPYING.txt "$(NOTICES)/XKB/"
-	cp crates/borno-core/data/avro/NOTICE.md crates/borno-core/data/avro/MPL-1.1.txt \
-		crates/borno-core/data/avro/UPSTREAM-LICENSE.md crates/borno-core/data/avro/LICENSE-EXHIBIT-A.txt "$(NOTICES)/Avro/"
-	cp crates/borno-core/data/avro/data.json crates/borno-core/data/avro/NOTICE.md \
-		crates/borno-core/data/avro/MPL-1.1.txt crates/borno-core/data/avro/UPSTREAM-LICENSE.md crates/borno-core/data/avro/LICENSE-EXHIBIT-A.txt \
-		"$(AVRO_SOURCE)/crates/borno-core/data/avro/"
-	cp crates/borno-core/src/avro.rs "$(AVRO_SOURCE)/crates/borno-core/src/"
-	cp crates/borno-core/src/avro/table.rs "$(AVRO_SOURCE)/crates/borno-core/src/avro/"
-	cp tools/layouts/compile_avro.py "$(AVRO_SOURCE)/tools/layouts/"
-	python3 "$(AVRO_SOURCE)/tools/layouts/compile_avro.py" --check
+	cp crates/borno-core/data/avro/NOTICE.md crates/borno-core/data/avro/LICENSE-MIT.txt \
+		crates/borno-core/data/avro/rules_source.go crates/borno-core/data/avro/bn_character.go "$(AVRO_NOTICE)/"
+	python3 tools/layouts/compile_avro.py --check --bundle "$(AVRO_NOTICE)"
 
 icons:
 	mkdir -p "$(ICONS)"

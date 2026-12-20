@@ -11,7 +11,7 @@ enum BornoLayout: UInt32, CaseIterable {
     var title: String {
         switch self {
         case .borno: "Borno Phonetic"
-        case .avro: "Avro Phonetic (iAvro)"
+        case .avro: "Avro Phonetic"
         case .khiproClassic: "Khipro Classic"
         case .national: "National (Jatiya, XKB)"
         case .probhat: "Probhat (XKB)"
@@ -22,7 +22,7 @@ enum BornoLayout: UInt32, CaseIterable {
     var detail: String {
         switch self {
         case .borno: "Type bangla for বাংলা. Borno phonetic rules and optional offline suggestions."
-        case .avro: "Type ami for আমি. Classic iAvro phonetic rules, not Windows autocorrect."
+        case .avro: "Type ami for আমি. Classic Avro phonetic behavior, not Windows autocorrect."
         case .khiproClassic: "Type baxla for বাংলা. The desktop Classic layout."
         case .national: "The XKB Jatiya positions, not BDS 2018. Right Option accesses extra characters."
         case .probhat: "The XKB Probhat positions. Right Option accesses extra characters."

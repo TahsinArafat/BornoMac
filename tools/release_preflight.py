@@ -22,6 +22,7 @@ from beta_installer import BetaInstallerError, COMPONENTS, HOME_DOMAIN, build_be
 ROOT = Path(__file__).resolve().parents[1]
 OUTDIR = ROOT / "build" / "release-preflight"
 PUBLIC_RELEASE_URL = "https://github.com/TahsinArafat/BornoMac/releases/tag"
+PUBLIC_SOURCE_URL = "https://github.com/TahsinArafat/BornoMac/tree"
 BUNDLES = {
     "Borno.app": ("org.borno.inputmethod.Borno", "Borno"),
     "Borno Guide.app": ("org.borno.guide.Borno", "BornoGuide"),
@@ -123,12 +124,18 @@ def verify_apps(folder: Path, expected: tuple[str, str]):
             raise PreflightError("compiled deployment target does not match the claimed minimum OS")
         run("codesign", "--verify", "--strict", app)
         resources = app / "Contents/Resources"
-        corresponding = resources / "Notices/Avro/corresponding-source"
-        for notice in ("Notices/Avro/MPL-1.1.txt", "Notices/Avro/LICENSE-EXHIBIT-A.txt",
-                       "Notices/Khipro/bn-khipro.mim", "Notices/XKB/XKB-COPYING.txt"):
-            if not (resources / notice).stat().st_size:
-                raise PreflightError("missing upstream notice")
-        run(sys.executable, corresponding / "tools/layouts/compile_avro.py", "--check")
+        notices = {
+            "Notices/Borno-GPL-3.0-only.txt": "LICENSE",
+            "Notices/Khipro/bn-khipro.mim": "crates/borno-core/data/khipro/bn-khipro.mim",
+            "Notices/Khipro/NOTICE.md": "crates/borno-core/data/khipro/NOTICE.md",
+            "Notices/XKB/XKB-COPYING.txt": "crates/borno-core/data/fixed/XKB-COPYING.txt",
+            "Notices/XKB/PROVENANCE.md": "crates/borno-core/data/fixed/PROVENANCE.md",
+        }
+        for dest, src in notices.items():
+            if sha256(resources / dest) != sha256(ROOT / src):
+                raise PreflightError(f"missing or different license/source notice: {dest}")
+        run(sys.executable, ROOT / "tools/layouts/compile_avro.py", "--check", "--bundle",
+            resources / "Notices/Avro")
         run(sys.executable, ROOT / "tools/verify_bornomala.py", resources / "Fonts/Bornomala")
     lexicon = folder / "Borno.app/Contents/Resources/Lexicon"
     for doc in ("borno-bn-v1.tsv", "borno-bn-v1.json", "NOTICE.md"):
@@ -220,7 +227,11 @@ def stage_public_assets(result: Path, base: str, image: Path, archive: Path,
 
 def install_note(version: str, build: str, beta_tag: str | None = None) -> str:
     label = f"{beta_tag[1:]} unsigned beta" if beta_tag else f"{version} local preflight"
-    release = f"[Release notes and checksums]({PUBLIC_RELEASE_URL}/{beta_tag})\n\n" if beta_tag else ""
+    release = (
+        f"[Release notes and checksums]({PUBLIC_RELEASE_URL}/{beta_tag}) · "
+        f"[Exact source and build instructions]({PUBLIC_SOURCE_URL}/{beta_tag})\n\n"
+        if beta_tag else ""
+    )
     return f"""# Borno {label} (build {build})
 
 {release}**Test build only.** Both apps are ad-hoc signed, not Developer ID-signed or
@@ -265,8 +276,8 @@ choose **Layout Guide…** to view the layout reference in Borno’s panel.
 copies. Add Borno again if needed.
 
 **Licenses:** open Show Package Contents → Contents/Resources/Notices in
-either app. Avro corresponding source is included. The keyboard also contains
-the licensed offline Bengali dictionary and its notice.
+either app for GPL 3.0 and third-party materials, including the exact MIT
+Avro rule source. The keyboard also contains the CC0 Bengali word list.
 
 The preflight does not resolve the intermittent first key after switching.
 Test with a synthetic word in a blank document before replacing a stable copy.
@@ -275,7 +286,11 @@ Test with a synthetic word in a blank document before replacing a stable copy.
 
 def installer_note(version: str, build: str, beta_tag: str | None = None) -> str:
     label = beta_tag[1:] if beta_tag else version
-    release = f"Release notes and checksums: {PUBLIC_RELEASE_URL}/{beta_tag}\n\n" if beta_tag else ""
+    release = (
+        f"Release notes and checksums: {PUBLIC_RELEASE_URL}/{beta_tag}\n"
+        f"Exact source and build instructions: {PUBLIC_SOURCE_URL}/{beta_tag}\n\n"
+        if beta_tag else ""
+    )
     return f"""Borno {label} (build {build}): unsigned beta for testing
 
 {release}This .pkg is unsigned, and neither it nor its apps are notarized. The apps
@@ -321,6 +336,7 @@ ROLL BACK INSTEAD: Switch to ABC, move the beta apps out, and restore your
 previous copies. Add Borno again if needed. The optional manual ZIP is not a
 way around macOS security warnings.
 
+The apps include GPL 3.0 and third-party notices under Contents/Resources/Notices.
 Package structure, the two installer choices, and unpacked app bytes are
 verified. An actual fresh install, upgrade, and rollback were not run.
 """

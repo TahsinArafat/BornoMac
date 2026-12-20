@@ -126,7 +126,7 @@ enum BornoGuideData {
     static func source(for layout: BornoLayout) -> String {
         switch layout {
         case .borno: "Borno Phonetic · published Borno and sampled BornoTSF behavior"
-        case .avro: "Avro Phonetic · pinned iAvro (Mac) rules, no Windows dictionary"
+        case .avro: "Avro Phonetic · classic phonetic rules, no Windows dictionary"
         case .khiproClassic: "Khipro Classic · pinned desktop m17n rules, not Khipro Dark"
         case .national: "National (Jatiya) · XKB 2.48 via Debian 2.48-2; not BDS 1738:2018"
         case .probhat: "Probhat · XKB 2.48 via Debian 2.48-2; not the Codepotro variant"

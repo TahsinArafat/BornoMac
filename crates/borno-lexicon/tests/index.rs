@@ -272,3 +272,31 @@ fn written_prefixes_share_ids_keep_literal_and_never_treat_avro_keys_as_borno() 
     assert!(Query::written(id, "বাংলাa").is_err());
     assert!(Query::written(id, "🙂").is_err());
 }
+
+#[test]
+fn nearby_spellings_preserve_literal_require_dictionary_and_do_not_flood_short_known_words() {
+    let lex = Lexicon::from_tsv_with_written(
+        7,
+        "A\tমাতৃভাষা\t40\nB\tলিখিত\t30\nC\tবরণ\t10\nD\tসকল\t10\nE\tশকল\t70\nF\tভাষণ\t15\nG\tমিষ্টি\t50\nH\tভাষা\t30",
+    )
+    .unwrap();
+    for (bad, good) in [
+        ("মাতৃভাশা", "মাতৃভাষা"),
+        ("লীখিত", "লিখিত"),
+        ("বরন", "বরণ"),
+        ("মিশ্টি", "মিষ্টি"),
+        ("ভাশা", "ভাষা"),
+    ] {
+        let result = run(&lex, "synthetic", bad);
+        assert_eq!(words(&result), [bad, good]);
+        assert_eq!(result.options()[1].kind, MatchKind::SpellingNeighbor);
+    }
+    assert_eq!(words(&run(&lex, "synthetic", "ষকল")), ["ষকল", "শকল", "সকল"]);
+    for word in ["সকল", "শ", "বই", "মাতৃভাশ", "মিশ্\u{200c}টি", "বিশ্ববিদ্যালয়"]
+    {
+        assert!(!run(&lex, "unknown", word)
+            .options()
+            .iter()
+            .any(|e| e.kind == MatchKind::SpellingNeighbor));
+    }
+}

@@ -4,7 +4,7 @@
 
 1. Commit the intended source, with both app bundle plists carrying the same version and build. The keyboard's InputMethodKit identifier does not change between versions.
 2. Run `make release-preflight` on the Apple Silicon build Mac. To test a compressed disk image as well as the ZIP, run `python3 tools/release_preflight.py --dmg`. The tool keeps both results under `build/release-preflight/` with a source commit and conspicuous `LOCAL` label. It refuses to replace an existing package and never overwrites the 0.4.0 RC1 archive.
-3. Verify `shasum -a 256 -c SHA256SUMS` from the artifact directory. The script already checked that the exact two signed arm64 bundles (Borno and Borno Guide), notices, Avro corresponding source, dictionary and manual instructions survive ZIP extraction byte-for-byte. Optional DMG verification checks the local image integrity; it is not an installation test.
+3. Verify `shasum -a 256 -c SHA256SUMS` from the artifact directory. The script already checked that the exact two signed arm64 bundles (Borno and Borno Guide), notices, the MIT Avro rule source, dictionary and manual instructions survive ZIP extraction byte-for-byte. Optional DMG verification checks the local image integrity; it is not an installation test.
 4. Read `ReleaseInfo.json` for the payload file digest manifest and the local status; the ZIP checksum also covers the manifest itself. Its private test log and native preview fixtures are separate from the archive. Do not upload those logs. The build remaps compiler paths, strips linker debug metadata before signing, and rejects known host-workspace path markers in generated binaries and files; that is not a substitute for reviewing the precise download for secrets, personal data, licenses, and expected content.
 
 The local apps are ad-hoc signed and not notarized. This preflight archive is for local testing, not the staged public beta or a production download. Do not tell users to disable Gatekeeper or strip quarantine.
@@ -41,19 +41,19 @@ Developer ID signatures or notarization. From a clean Apple Silicon
 checkout of the exact public source commit intended for the tag, run:
 
 ```sh
-make release-stage-public-beta RELEASE_BETA=2
+make release-stage-public-beta RELEASE_BETA=1
 ```
 
-For **v0.4.1-beta.2 (build 11)**, the target stages just these downloads under
-`build/release-preflight/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-PKG/public-assets/`:
+For **v0.4.2-beta.1 (build 13)**, the target stages just these downloads under
+`build/release-preflight/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-PKG/public-assets/`:
 
-- `Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg`: the unsigned
+- `Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED.dmg`: the unsigned
   Home-only installer and its offline install/uninstall guide.
-- `Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
+- `Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
   and the offline manual install/uninstall guide.
 - `SHA256SUMS`: checksums for those two exact downloads.
 
-The guides in the staged ZIP and DMG link to that exact beta’s release page.
+The guides in the staged ZIP and DMG link to the release page and corresponding source for that exact beta.
 Staging does not create a tag, upload files or publish a GitHub release.
 Review the exact assets and their notices, confirm that `ReleaseInfo.json`
 in the ZIP matches the intended public source commit and tree, and verify
@@ -74,7 +74,7 @@ from [source](../README.md) is separate from testing the downloadable beta.
 
 ## 3. Production distribution signature (maintainer gate)
 
-Securely provision an authorized **Developer ID Application** identity in the signing environment. Prepare a fresh distribution staging copy, not the immutable local test archive. Sign both apps using that identity, the hardened runtime, and a secure timestamp. Strictly verify signatures after any packaging step. Copy the upstream notices and corresponding-source directory into both bundles before signing. Do not add signing credentials, certificates' private keys, Apple ID access, or a private notary profile to Git or public CI.
+Securely provision an authorized **Developer ID Application** identity in the signing environment. Prepare a fresh distribution staging copy, not the immutable local test archive. Sign both apps using that identity, the hardened runtime, and a secure timestamp. Strictly verify signatures after any packaging step. Include the first-party GPL license, upstream notices, and pinned MIT Avro sources in both bundles before signing. Do not add signing credentials, certificates' private keys, Apple ID access, or a private notary profile to Git or public CI.
 
 A manually copied two-app disk image is the simplest first distribution: users open Borno Guide normally and follow the clearly separate directions for putting the keyboard in `~/Library/Input Methods/`. For a production version of the installer package, use a **Developer ID Installer** signature for the package, and a Developer ID Application signature for its app payloads. Do not have a package auto-enable input sources, edit HIToolbox preferences, kill processes, bypass Gatekeeper, or remove a working rollback copy. [Apple’s packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) explains signing the app and container.
 

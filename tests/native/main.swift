@@ -1063,6 +1063,30 @@ do {
     check(lower != nil && lower!.minY > 72, "low caret flips the panel above")
     check(BornoCandidateWindow.placement(caret: syntheticCaret, size: size,
           within: NSRect(x: 0, y: 0, width: 100, height: 100)) == nil, "hide rather than overlap a cramped screen")
+    for y: CGFloat in [53, 180, 493] {
+        let caret = NSRect(x: -130, y: y, width: 2, height: 21)
+        let preview = BornoCandidateWindow.stablePlacement(caret: caret, size: NSSize(width: 306, height: 50), within: bounds)
+        let ranked = BornoCandidateWindow.stablePlacement(caret: caret, size: NSSize(width: 306, height: 252), within: bounds)
+        let below = preview?.maxY == caret.minY - 5 && ranked?.maxY == caret.minY - 5
+        let above = preview?.minY == caret.maxY + 5 && ranked?.minY == caret.maxY + 5
+        check(below || above, "preview and growing list stay on the same side, five points from the caret")
+    }
+    // Exercise actual transparent native NSPanel with synthetic caret and data.
+    if let screen = NSScreen.screens.first {
+        let caret = NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY, width: 1, height: 20)
+        let panel = BornoCandidateWindow()
+        panel.alphaValue = 0
+        defer { panel.orderOut(nil) }
+        check(panel.present(rows: [.typed("ভাশা")], highlight: 0, caret: caret) { _ in }, "present native literal")
+        let original = panel.contentView
+        let accessible = original?.accessibilityChildren()?.first as? NSTextField
+        panel.stageLiteral("মাতৃভাশা")
+        check(panel.present(rows: [.typed("মাতৃভাশা"), .word("মাতৃভাষা")], highlight: 1, caret: caret) { _ in },
+              "promote native word")
+        let later = panel.contentView?.accessibilityChildren()?.first as? NSTextField
+        check(original === panel.contentView && accessible != nil && accessible === later && later?.stringValue == "মাতৃভাশা",
+              "native card and accessible Preview field retain their identity across edits and late promotion")
+    }
     if let preview = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"] {
         let directory = URL(fileURLWithPath: preview, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1075,6 +1099,8 @@ do {
                 .word("ফুলে"), .word("ফুলগুলো"), .word("ফুলগুলি"), BornoEmoji.suggestion(for: "ফুল")!], 5),
             ("emoji-dark", NSAppearance.Name.darkAqua, [.typed("ফুল"), .word("ফুলের"),
                 .word("ফুলে"), .word("ফুলগুলো"), .word("ফুলগুলি"), BornoEmoji.suggestion(for: "ফুল")!], 5),
+            ("feedback-light", NSAppearance.Name.aqua, [.typed("মাতৃভাশা"), .word("মাতৃভাষা")], 1),
+            ("feedback-dark", NSAppearance.Name.darkAqua, [.typed("মাতৃভাশা"), .word("মাতৃভাষা")], 1),
             ("typed-dark", NSAppearance.Name.darkAqua, [.typed("অজানা")], 0),
             ("typed-light", NSAppearance.Name.aqua, [.typed("অজানা")], 0),
         ] {
@@ -1083,7 +1109,7 @@ do {
             appearance.performAsCurrentDrawingAppearance {
                 let window = BornoCandidateWindow()
                 window.appearance = appearance
-                let content = BornoCandidateWindow.content(rows: rows, highlight: chosen)
+                let content = BornoCandidateWindow.content(rows: rows, highlight: chosen, remembered: name.hasPrefix("feedback-"))
                 let cardFields = content.subviews.flatMap { $0.subviews.compactMap { $0 as? NSTextField } }
                 if ProcessInfo.processInfo.environment["BORNO_TEST_FONT_DIRECTORY"] != nil {
                     for (index, row) in rows.enumerated() {
@@ -1101,9 +1127,10 @@ do {
                         }
                     }
                 }
-                let heading = content.subviews.compactMap { $0 as? NSTextField }.first
-                check(heading?.font?.fontName.hasPrefix("Bornomala") == false,
-                      "candidate interface text stays on the native system font")
+                let badges = content.subviews.flatMap { $0.subviews.flatMap { $0.subviews.compactMap { $0 as? NSTextField } } }
+                check(badges.contains { $0.stringValue == "Preview" && $0.font?.fontName.hasPrefix("Bornomala") == false },
+                      "the same right-aligned Preview badge uses native labels with or without results")
+                check(content.accessibilityLabel() == "Borno word choices", "panel accessibility identity is stable")
                 window.setContentSize(content.frame.size)
                 window.contentView = content
                 content.layoutSubtreeIfNeeded()
@@ -1290,7 +1317,10 @@ do {
                 check(chooser.selectedItem?.title == BornoLayout.probhat.title && toggle.state == .off
                       && !emoji.isEnabled && emoji.state == .off
                       && chooser.nextKeyView === toggle && toggle.nextKeyView === emoji
-                      && emoji.nextKeyView === guide && guide.nextKeyView === chooser && guide.action != nil,
+                      && (emoji.nextKeyView as? NSButton)?.title == "Remember my word choices on this Mac"
+                      && (emoji.nextKeyView?.nextKeyView as? NSButton)?.title == "Forget choices"
+                      && emoji.nextKeyView?.nextKeyView?.nextKeyView === guide
+                      && guide.nextKeyView === chooser && guide.action != nil,
                       "native preference controls and the guide are linked for keyboard navigation")
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                 else { fatalError("preference bitmap unavailable") }
@@ -1305,11 +1335,125 @@ do {
     }
 }
 
+do {
+    let name = "org.borno.learned.synthetic." + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: name) else { fatalError("isolated preference suite") }
+    defer { defaults.removePersistentDomain(forName: name) }
+    let memory = BornoPreferences(defaults: defaults)
+    let flag = "borno.choiceMemory.enabled.v1", dataKey = "borno.choiceMemory.words.v1"
+    memory.rememberWord(layout: .borno, reading: "vasha", word: "ভাষা")
+    check(defaults.object(forKey: flag) == nil && defaults.object(forKey: dataKey) == nil,
+          "no settings or typed mappings created by default")
+    memory.setChoiceMemory(true)
+    for (layout, raw, result) in [(BornoLayout.latin,"test","ভাষা"), (.borno,"pass123","ভাষা"), (.borno,"kanna","😢")] {
+        memory.rememberWord(layout: layout, reading: raw, word: result)
+        check(memory.preferredWord(layout: layout, reading: raw, among: [result]) == nil, "invalid learning is rejected")
+    }
+    memory.rememberWord(layout: .borno, reading: "vasha", word: "ভাষা")
+    RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    guard let persisted = defaults.data(forKey: dataKey),
+          let json = String(data: persisted, encoding: .utf8) else { fatalError("missing saved choices") }
+    check(!json.contains("vasha") && !json.contains("ভাষা"), "local saved mappings do not store the raw reading or word")
+    let reloaded = BornoPreferences(defaults: defaults)
+    check(reloaded.preferredWord(layout: .borno, reading: "vasha", among: ["ভাষা"]) == "ভাষা", "explicit mapping survives a new preference instance")
+    for i in 0..<BornoPreferences.choiceLimit {
+        let key = "s" + String(UnicodeScalar(65 + i / 26)!) + String(UnicodeScalar(65 + i % 26)!)
+        memory.rememberWord(layout: .borno, reading: key, word: "ভাষা")
+    }
+    check(memory.preferredWord(layout: .borno, reading: "vasha", among: ["ভাষা"]) == nil, "oldest choice evicted at the fixed cap")
+    memory.clearChoices()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    check(defaults.object(forKey: dataKey) == nil, "a queued write cannot resurrect forgotten choices")
+    memory.rememberWord(layout: .borno, reading: "vasha", word: "ভাষা")
+    memory.setChoiceMemory(false)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    check(defaults.object(forKey: dataKey) == nil && !BornoPreferences(defaults: defaults).snapshot.choiceMemory,
+          "disable immediately erases mappings and persists opt-out")
+    defaults.set(true, forKey: flag)
+    defaults.set(Data(repeating: 255, count: 70_000), forKey: dataKey)
+    check(BornoPreferences(defaults: defaults).preferredWord(layout: .borno, reading: "vasha", among: ["ভাষা"]) == nil,
+          "oversized/corrupt local persistence is ignored")
+}
+
 if let pack = ProcessInfo.processInfo.environment["BORNO_TEST_PACK"] {
     let service = BornoCandidateService.shared
     let pref = BornoPreferences.shared
     service.testUsePack(pack)
     defer { service.testUsePack(nil); pref.setLayout(.borno); pref.setSuggestions(true) }
+    do {
+        let raw = "matrrivasha", target = "মাতৃভাষা", literal = "মাতৃভাশা"
+        let first = Rig("nearby spelling on real pack")
+        first.client.candidateRect = syntheticCaret
+        first.type(raw)
+        check(first.shown == literal, "real phonetic reducer keeps raw matrrivasha spelling")
+        let rows = pendingOptions(first, timeout: 2.6)?.0 ?? []
+        check(rows.first == literal && rows.dropFirst().contains(target), "real pack offers মাতৃভাষা without rewriting the preview")
+        if let index = rows.firstIndex(of: target) {
+            for _ in 0..<index { check(first.key("\u{F701}", code: down), "navigate to correction") }
+            check(first.key("\r", code: enter) && first.client.view.string == target, "explicit correction commits")
+        }
+        check(pref.preferredWord(layout: .borno, reading: raw, among: [target]) == nil, "memory is off until explicitly enabled")
+        pref.setChoiceMemory(true)
+        defer { pref.setChoiceMemory(false) }
+        let learn = Rig("explicit dictionary acceptance")
+        learn.client.candidateRect = syntheticCaret
+        learn.type(raw)
+        let learnedRows = pendingOptions(learn, timeout: 2)?.0 ?? []
+        guard let index = learnedRows.firstIndex(of: target) else { fatalError("expected correction") }
+        for _ in 0..<index { check(learn.key("\u{F701}", code: down), "choose word to learn") }
+        check(learn.key("\r", code: enter) && learn.client.view.string == target, "the chosen Bengali word is inserted")
+        check(pref.preferredWord(layout: .borno, reading: raw, among: [target]) == target
+              && pref.preferredWord(layout: .avro, reading: raw, among: [target]) == nil
+              && pref.preferredWord(layout: .borno, reading: raw.uppercased(), among: [target]) == nil,
+              "phonetic memory keys are exact-case and layout-specific")
+        for ending in ["space","return","escape","up"] {
+            let repeated = Rig("apply learned choice " + ending)
+            repeated.client.candidateRect = syntheticCaret
+            repeated.type(raw)
+            let selected = pendingOptions(repeated, timeout: 2)
+            check(selected?.0.first == literal && selected?.1 ?? 0 > 0
+                  && selected.map { $0.0[$0.1] } == target, "remembered row visibly preselected below literal")
+            switch ending {
+            case "space":
+                check(repeated.key(" ") && repeated.client.view.string == literal + " ", "Space preserves literal despite preselection")
+            case "return":
+                check(repeated.key("\r", code: enter) && repeated.client.view.string == target, "Return accepts visible memory choice")
+            case "escape":
+                check(repeated.key("\u{1b}", code: esc) && repeated.shown == literal, "Escape dismisses learned selection without writing")
+                check(repeated.key("\r", code: enter) && repeated.client.view.string == literal, "no hidden acceptance after Escape")
+            default:
+                for _ in 0..<(selected?.1 ?? 0) { check(repeated.key("\u{F700}", code: up), "move back to literal") }
+                check(repeated.key("\r", code: enter) && repeated.client.view.string == literal, "explicitly return to literal")
+            }
+        }
+        for secureClick in [false, true] {
+            let field = Rig("secure transition with choice memory", frameworkClient: true)
+            field.client.candidateRect = syntheticCaret
+            service.testExerciseWindow = true
+            field.type(raw)
+            guard let ranked = pendingOptions(field, timeout: 2), ranked.1 > 0 else { fatalError("no visible remembered selection") }
+            guard let button = service.testButtons(for: field.controller).first(where: {
+                $0.accessibilityValue() as? String == "Remembered choice. Return inserts; Space keeps your spelling."
+            }), let action = button.action else { fatalError("no accessible remembered control") }
+            field.controller.secureInput = { true }
+            if secureClick {
+                _ = NSApplication.shared.sendAction(action, to: button.target, from: button)
+            } else {
+                check(!field.key("\r", code: enter), "secure Return passes through")
+            }
+            check(field.client.inserts == 0 && service.testSnapshot(for: field.controller) == nil,
+                  "secure transition revokes remembered Return and stale real mouse actions")
+            service.testExerciseWindow = false
+        }
+        let cancelled = Rig("erase invalidates a visible preselection")
+        cancelled.client.candidateRect = syntheticCaret
+        cancelled.type(raw)
+        check(pendingOptions(cancelled, timeout: 2)?.1 ?? 0 > 0, "memory visible before erase")
+        pref.clearChoices()
+        check(service.testSnapshot(for: cancelled.controller) == nil && pref.preferredWord(layout: .borno, reading: raw, among: [target]) == nil,
+              "forget immediately revokes visible candidate and data")
+        check(cancelled.key("\r", code: enter) && cancelled.client.view.string == literal, "Return after erase never chooses stale word")
+    }
     let slow = Rig("packaged cold pack and delayed readiness")
     slow.client.candidateRect = syntheticCaret
     service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 0.26

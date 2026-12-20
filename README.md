@@ -2,9 +2,9 @@
 
 **Bangla typing on Apple Silicon Macs.** Write with Borno, Avro, or Khipro phonetics, or use the National and Probhat key maps. Borno works offline and keeps your spelling unless you choose a suggestion.
 
-[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
+[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.1) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
 
-**0.4.1 beta 2 (build 11)** · **macOS 13 or later** · **Apple Silicon only**
+**0.4.2 beta 1 (build 13)** · **macOS 13 or later** · **Apple Silicon only**
 
 [Install](#install-borno) · [Practice in the Guide](#try-it-in-60-seconds) · [Typing layouts](#select-a-layout-and-type) · [Uninstall](#uninstall-borno)
 
@@ -23,7 +23,7 @@
 2. **Enable the input source.** Go to **System Settings → Keyboard → Text Input → Edit → + → Bengali**, then add **Borno**. If it is not listed, save your work, sign out and back in, and try again.
 3. **Select Borno** in the macOS input menu. Open a blank document and try `ami bangla` in **Borno Phonetic**. Press Space to commit **আমি বাংলা**.
 
-[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
+[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
 
 GitHub’s **Source code** ZIP does not contain runnable apps. Intel Macs are not supported by this build.
 
@@ -35,7 +35,7 @@ Choose **Try a sample**, or choose **Layouts** to see a different key map. For p
 
 ### Practice National and Probhat
 
-In **beta 2**, click in the Guide’s practice field and type with the physical keyboard, or click the on-screen keycaps. Hold **Shift** or **Right Option** while typing; the modifier tabs change the on-screen keys. Try `f h Shift–Q Shift–V h` in National or `b a Shift–L l a` in Probhat to type **বাংলা**.
+Click in the Guide’s practice field and type with the physical keyboard, or click the on-screen keycaps. Hold **Shift** or **Right Option** while typing; the modifier tabs change the on-screen keys. Try `f h Shift–Q Shift–V h` in National or `b a Shift–L l a` in Probhat to type **বাংলা**.
 
 <img src="docs/media/borno-fixed-practice-development.png" alt="Borno Guide build 11 shows the National Jatiya key map and the word বাংলা typed into its local practice field." width="860">
 
@@ -48,7 +48,7 @@ Select **Borno** in the menu bar, reopen the input menu, then choose **Typing la
 | Layout | Try it |
 | --- | --- |
 | **Borno Phonetic** | `ami bangla likhi.` → আমি বাংলা লিখি। |
-| **Avro Phonetic (iAvro)** | `ngO` → ঙ্গো |
+| **Avro Phonetic** | `ngO` → ঙ্গো |
 | **Khipro Classic** | `baxla` → বাংলা |
 | **National (Jatiya, XKB)** | Physical `fhQVh` → বাংলা |
 | **Probhat (XKB)** | Physical `baLla` → বাংলা |
@@ -58,14 +58,16 @@ In the physical-key examples, an uppercase key means hold **Shift**. National an
 
 ## Suggestions are your choice
 
-In **Borno Phonetic**, type `kanna` and pause. **কান্না** is the typed word; 😢 is an optional recommendation. **Space** always keeps the typed word. **Return** keeps it unless an alternative is selected. To insert a suggestion, select it with the arrow keys and press **Return**, or click its row.
+In **Borno Phonetic**, type `matrrivasha`: the first **Preview** row stays **মাতৃভাশা** while **মাতৃভাষা** appears below it. **Space** keeps what you typed. To insert an alternative, click it or select it with the arrows and press **Return**.
+
+Want Borno to remember the word you chose? In **Borno Preferences…**, turn on **Remember my word choices on this Mac**. Next time you type the exact spelling in that layout, a still-available match is highlighted as **Remembered**. **Return** accepts it; **Space** still keeps the preview. **Forget choices** clears the saved choices. Memory is off by default and never learns emoji.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/borno-suggestions-dark.png">
-  <img src="docs/media/borno-suggestions-light.png" alt="Borno’s recommendations panel shows ফুল as typed, four Bangla alternatives, and a separate highlighted flower emoji." width="310">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/borno-choice-memory-dark.png">
+  <img src="docs/media/borno-choice-memory-light.png" alt="The first row shows মাতৃভাশা with a Preview badge. The next row highlights মাতৃভাষা with a Remembered badge." width="310">
 </picture>
 
-Word and emoji suggestions run offline. You can turn emoji off by themselves or hide the entire panel in **Borno Preferences…**. Suggestions require an active phonetic composition, so they don’t appear in National, Probhat, or Latin pass-through. [More about suggestions](SUGGESTIONS.md)
+Try `kanna` for an optional crying emoji. Word and emoji suggestions run offline. You can turn emoji off by themselves or hide the entire panel in **Borno Preferences…**. Suggestions require an active phonetic composition, so they don’t appear in National, Probhat, or Latin pass-through. [More about suggestions](SUGGESTIONS.md)
 
 ## Uninstall Borno
 
@@ -75,7 +77,7 @@ Switch to **ABC** or another keyboard first. Remove **Borno** from **System Sett
 
 - macOS can require a fresh login to discover a new input method. Some apps may still show a delay or missed first key right after you switch to Borno. [How to check first-key behavior](docs/START-HERE.md#first-key-delay)
 - Bornomala is used **inside the Guide and the suggestion panel**. Borno does not install a system font or change the font in your editor.
-- No suggestion is guaranteed for every spelling or field. The keyboard does not autocorrect or learn from your typing.
+- No suggestion is guaranteed for every spelling or field. Borno never silently autocorrects. [How suggestions work](SUGGESTIONS.md).
 
 ## Build locally
 
@@ -90,7 +92,7 @@ The `guide` target builds both apps but does not install them. `make verify` run
 
 ### Credits and data
 
-Borno uses Apple’s InputMethodKit with a Rust engine and a bundled [CC0 Bengali vocabulary](data/bn/NOTICE.md). It does not use a global key monitor, save personal typing history, or send your typing to a cloud suggestion service.
+Borno uses Apple’s InputMethodKit with a Rust engine and a bundled [CC0 Bengali vocabulary](data/bn/NOTICE.md). It does not use a global key monitor, save a typing log, or send your typing to a cloud suggestion service. Only explicitly accepted dictionary choices can be remembered, locally, after you opt in.
 
 [Bornomala](data/fonts/bornomala/NOTICE.md) Regular and Bold were designed by Jayed Ahsan Saad and published by Codepotro under SIL OFL 1.0. See the [Avro](crates/borno-core/data/avro/NOTICE.md), [Khipro](crates/borno-core/data/khipro/NOTICE.md), and [XKB](crates/borno-core/data/fixed/PROVENANCE.md) notices for their source and licensing details.
 
@@ -105,9 +107,7 @@ The [Khipro rules](crates/borno-core/data/khipro/NOTICE.md) and
 original notices. The [Bengali word list](data/bn/NOTICE.md) is CC0 1.0; the
 [Bornomala fonts](data/fonts/bornomala/NOTICE.md) are SIL OFL 1.0.
 
-The [Avro rule data and generated Rust table](crates/borno-core/data/avro/NOTICE.md)
-are licensed under MPL 1.1, not GPL. The current build compiles the table into
-the keyboard; the upstream notice does not offer a GPL alternative.
-Do not assume this repository’s GPL grant authorizes redistribution of the
-combined binary under GPL alone. See [Mozilla’s MPL 1.1 compatibility
-FAQ](https://www.mozilla.org/en-US/MPL/1.1/FAQ/).
+The [classic Avro rule data](crates/borno-core/data/avro/NOTICE.md) are
+derived from original Avro author Mehdi Hasan Khan's MIT-licensed
+`libavrophonetic` project and retain its full MIT notice. Avro Phonetic is
+still selectable; the previous iAvro rules are not bundled in 0.4.2.

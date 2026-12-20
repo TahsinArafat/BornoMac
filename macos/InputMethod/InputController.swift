@@ -647,6 +647,10 @@ final class BornoInputController: IMKInputController {
             guard !requireCandidate else { return false }
             explicitChoice = nil
         }
+        // Capture only the accepted candidate's own reading, before the
+        // reducer consumes it. Ordinary typing never enters a persistent map.
+        let learnReading = preferences.snapshot.choiceMemory && candidate?.learnable == true
+            && explicitChoice != nil ? before.flatMap { bridge.choiceReading(revision: $0.revision) } : nil
         guard let edit = bridge.step(key) else {
             trace.record(.reducerFailure)
             self.bridge = nil
@@ -712,6 +716,11 @@ final class BornoInputController: IMKInputController {
             rememberRetiredMark(before, committed: finalText)
             draft = nil
             client.insertText(finalText as NSString, replacementRange: Self.currentMarkOrCaret)
+            if let reading = learnReading, let candidate, explicitChoice == finalText,
+               !secureInput(), isOwner(object, epoch: expectedEpoch),
+               preferences.snapshot.generation == candidate.stamp.settings {
+                preferences.rememberWord(layout: activeLayout, reading: reading, word: finalText)
+            }
         default:
             invalidateComposition()
             return false

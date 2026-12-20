@@ -72,6 +72,13 @@ final class BornoBridge {
         borno_candidates_submit_settings(worker, session, stamp.ffi, stamp.settings)
     }
 
+    /// A copy of just this live, eligible word; callers invoke only with opt-in.
+    func choiceReading(revision: UInt64) -> String? {
+        let bytes = borno_session_choice_reading(session, revision)
+        guard (1...48).contains(bytes.len), let data = bytes.data else { return nil }
+        return String(bytes: UnsafeBufferPointer(start: data, count: bytes.len), encoding: .ascii)
+    }
+
     func step(_ key: BornoKey) -> BornoHostEdit? {
         let (kind, text) = key.request
         var utf8 = text

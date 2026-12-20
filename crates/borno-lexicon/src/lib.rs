@@ -91,6 +91,7 @@ pub enum MatchKind {
     ExactReading,
     Completion,
     WrittenPrefix,
+    SpellingNeighbor,
 }
 
 /// Unique within a lexicon revision. Not a persistent cross-version learning ID.
@@ -330,18 +331,30 @@ impl Lexicon {
             id: None,
             text: query.literal.clone(),
         });
-        if let Some(reading) = &query.reading {
-            let (low, exact_end, end) = self.bounds(reading);
-            for (start, end, kind) in [
-                (low, exact_end, MatchKind::ExactReading),
-                (exact_end, end, MatchKind::Completion),
-            ] {
-                let ranks = self.best(start, end, &current)?;
-                self.add(ranks, kind, &literal_key, &mut options);
-                if options.len() == MAX_OPTIONS {
-                    break;
-                }
-            }
+        let range = query.reading.as_ref().map(|reading| self.bounds(reading));
+        if let Some((low, exact_end, _)) = range {
+            self.add(
+                self.best(low, exact_end, &current)?,
+                MatchKind::ExactReading,
+                &literal_key,
+                &mut options,
+            );
+        }
+        // Only probe unknown written words, never supplant a genuine reading.
+        // Exact phonetic alternatives precede corrections, then completions.
+        if self.has_written
+            && options.len() < MAX_OPTIONS
+            && self.exact_written(&literal_key).is_none()
+        {
+            self.add_neighbors(&literal_key, &current, &mut options)?;
+        }
+        if let Some((_, exact_end, end)) = range {
+            self.add(
+                self.best(exact_end, end, &current)?,
+                MatchKind::Completion,
+                &literal_key,
+                &mut options,
+            );
         }
         if self.has_written && options.len() < MAX_OPTIONS {
             let (_, exact_end, end) = self.bounds(&literal_key);
@@ -356,6 +369,79 @@ impl Lexicon {
             id: query.id,
             options,
         })
+    }
+
+    fn exact_written(&self, key: &str) -> Option<u32> {
+        let entries = &self.entries[self.reading_count..];
+        let p = entries.partition_point(|entry| entry.reading.as_ref() < key);
+        (entries.get(p)?.reading.as_ref() == key).then_some((self.reading_count + p) as u32)
+    }
+
+    /// A conservative spelling-neighborhood search, not a semantic/vector model.
+    /// Common Bengali phonetic confusions are one edit; make at most 48 exact
+    /// binary searches, no dictionary scans, second-generation edits, or new index.
+    /// Work on Unicode scalars *within* a written syllable: leave the attached
+    /// marks, conjunct links, and joiners untouched (never edit UTF-8 bytes).
+    fn add_neighbors(
+        &self,
+        key: &str,
+        current: &impl Fn() -> bool,
+        options: &mut Vec<Candidate>,
+    ) -> Option<()> {
+        // Two Bengali bases with dependent vowels can already form a full word (ভাষা).
+        let bases = key.chars().filter(|&c| is_bengali_base(c)).take(3).count();
+        if key.len() > 96 || bases < 2 || (bases == 2 && key.chars().count() < 4) {
+            return Some(());
+        }
+        let mut best = Vec::new();
+        let mut probes = 0;
+        for (at, c) in key.char_indices() {
+            let alternatives = match c {
+                'শ' => "ষস",
+                'ষ' => "শস",
+                'স' => "শষ",
+                'ন' => "ণ",
+                'ণ' => "ন",
+                'ি' => "ী",
+                'ী' => "ি",
+                'ু' => "ূ",
+                'ূ' => "ু",
+                'ই' => "ঈ",
+                'ঈ' => "ই",
+                'উ' => "ঊ",
+                'ঊ' => "উ",
+                _ => continue,
+            };
+            for replacement in alternatives.chars() {
+                if probes == 48 {
+                    break;
+                }
+                if !current() {
+                    return None;
+                }
+                probes += 1;
+                let mut other = String::with_capacity(key.len());
+                other.push_str(&key[..at]);
+                other.push(replacement);
+                other.push_str(&key[at + c.len_utf8()..]);
+                if let Some(row) = self.exact_written(&other) {
+                    best.push(row);
+                }
+            }
+            if probes == 48 {
+                break;
+            }
+        }
+        best.sort_unstable_by_key(|&r| self.rank(r));
+        for row in best {
+            if options.len() == MAX_OPTIONS {
+                break;
+            }
+            let mut only = EMPTY_TOP;
+            only[0] = row;
+            self.add(only, MatchKind::SpellingNeighbor, key, options);
+        }
+        Some(())
     }
 
     fn bounds(&self, prefix: &str) -> (usize, usize, usize) {

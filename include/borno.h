@@ -94,6 +94,10 @@ int32_t borno_session_create_profile(uint32_t abi_version, uint32_t profile,
 /* 1 if raw input remains (including an invisible pending operator), else 0.
  * A NULL or retired session also returns 0. Check step status separately. */
 uint32_t borno_session_has_input(const BornoSession *session);
+/* Borrow this session's current phonetic reading only if the exact revision
+ * matches and it is a bounded ASCII-letter word. Do not release or retain the
+ * span beyond the next session mutation. No host/document text is consulted. */
+BornoBytes borno_session_choice_reading(const BornoSession *session, uint64_t revision);
 void borno_session_destroy(BornoSession *session);
 int32_t borno_session_step(BornoSession *session, const BornoEvent *event,
                            BornoEdit *out_edit, size_t out_edit_size);

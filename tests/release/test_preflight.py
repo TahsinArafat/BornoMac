@@ -102,6 +102,7 @@ class PrivacyAndArchiveTests(unittest.TestCase):
                 self.assertIn("0.4.1-beta.2", public.splitlines()[0])
                 self.assertIn("(build 11)", public.splitlines()[0])
                 self.assertIn(url, public.splitlines()[2])
+                self.assertIn("https://github.com/TahsinArafat/BornoMac/tree/" + tag, public)
                 self.assertNotIn("https://", note("0.4.1", "11"))
 
     def test_both_downloads_explain_guide_path_and_retained_uninstall(self):

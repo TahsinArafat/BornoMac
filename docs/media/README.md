@@ -16,3 +16,8 @@ The renders are created under that build directory's `previews/`. The two Guide 
 ## Development preview
 
 `borno-fixed-practice-development.png` is the National light render from the build 11 Guide test. The fixture sends `f h Shift–Q Shift–V h` as synthetic physical key events to the real practice editor, producing বাংলা. It is a local development preview, not a feature in the beta 1 download or proof of typing in an external app. It was also resized to 1200 pixels and stripped of non-display metadata.
+
+`borno-choice-memory-light.png` and `borno-choice-memory-dark.png` were
+rendered offscreen by the Mac controller test with the synthetic
+`matrrivasha` → **মাতৃভাশা** / **মাতৃভাষা** fixture. They show the panel
+used in 0.4.2 beta 1, not a screenshot of a user's document.

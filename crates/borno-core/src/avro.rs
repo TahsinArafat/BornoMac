@@ -1,4 +1,4 @@
-//! Original matcher over explicitly licensed, pinned iAvro pattern data.
+//! Original Borno matcher over the pinned classic rules published by Mehdi Hasan Khan (MIT).
 //! The Rust engine neither loads files nor queries a dictionary during typing.
 use std::borrow::Cow;
 
@@ -15,7 +15,6 @@ enum Side {
 enum Scope {
     Vowel,
     Consonant,
-    Number,
     Boundary,
     Exact(&'static [u8]),
 }
@@ -69,7 +68,6 @@ fn test(rule: &Condition, text: &[u8], start: usize, end: usize) -> bool {
     let matched = match rule.scope {
         Scope::Vowel => adjacent.is_some_and(vowel),
         Scope::Consonant => adjacent.is_some_and(consonant),
-        Scope::Number => adjacent.is_some_and(|byte| byte.is_ascii_digit()),
         Scope::Boundary => adjacent.is_none_or(|byte| !byte.is_ascii_alphabetic()),
         Scope::Exact(needle) => {
             if before {
@@ -109,6 +107,12 @@ pub(crate) fn append(raw: &[u8], output: &mut String) {
             continue;
         };
         let end = at + hit.key.len();
+        // Borno retains decimal, time and ratio punctuation from previous betas.
+        if matches!(hit.key, b":" | b".") && normalized.get(end).is_some_and(u8::is_ascii_digit) {
+            output.push(char::from(hit.key[0]));
+            at = end;
+            continue;
+        }
         let text = hit
             .contexts
             .iter()
@@ -153,6 +157,9 @@ mod tests {
             ("rrk", "র্ক"),
             ("rZ", "র\u{200D}্য"),
             ("12.3", "১২.৩"),
+            (".5", ".৫"),
+            ("12:30", "১২:৩০"),
+            ("1::2 k:", "১ঃ:২ কঃ"),
             ("o\u{60}", ""),
             ("k:", "কঃ"),
             ("J", "জ"),

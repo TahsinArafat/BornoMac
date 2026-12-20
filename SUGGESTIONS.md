@@ -15,7 +15,7 @@ suggestions in composing layouts** controls the whole panel.
 
 The first row is always the literal Bengali text with a small **Preview** label on the right. The label does not switch when suggestions arrive. Up to four dictionary words appear beneath it, followed by a separate optional emoji. Emoji use **70 curated Bengali keywords mapped to 35 emoji**. There is no sentence prediction, cloud model or silent autocorrect.
 
-**Build 15 local test:** on an edit within the same verified word, the Preview shows the new typing immediately. The old rows can remain on screen for up to 180 ms while the next lookup runs, but cannot be selected by mouse, keyboard, or VoiceOver. New results replace them together; no matches, an unavailable lookup, or expired refresh returns to the current preview and any exact emoji. Moving away, committing, or turning off suggestions clears the old display. [Try the test build](docs/TEST-SUGGESTION-CONTINUITY.md).
+**Since 0.4.2 Beta 3 (build 15):** on an edit within the same verified word, the Preview shows the new typing immediately. The old rows can remain on screen for up to 180 ms while the next lookup runs, but cannot be selected by mouse, keyboard, or VoiceOver. New results replace them together; no matches, an unavailable lookup, or expired refresh returns to the current preview and any exact emoji. Moving away, committing, or turning off suggestions clears the old display. [Try the smoother suggestions](docs/SUGGESTION-REFRESH.md).
 
 For example, **Borno Phonetic** renders `matrrivasha` as **মাতৃভাশা**. The offline dictionary now offers **মাতৃভাষা** as an alternative. The raw preview remains **মাতৃভাশা**; Space always keeps it.
 

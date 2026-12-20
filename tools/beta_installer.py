@@ -161,7 +161,7 @@ def installer_resources(version: str, build: str,
             "<p>In Borno Guide, open <strong>Layouts → National (Jatiya, vowel shortcuts)</strong>. "
             "Press and release <strong>g</strong>, then press <strong>h</strong> for <strong>আ</strong>. "
             "The original National (Jatiya, XKB) layout is unchanged.</p>"
-            "<p>Before rolling back to an older Borno, reselect National (Jatiya, XKB) if you chose "
+            "<p>Before rolling back to build 13 or earlier, reselect National (Jatiya, XKB) if you chose "
             "the new mode. Switch to another input source before restoring your backup.</p>" + links,
         ),
     }

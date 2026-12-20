@@ -2,9 +2,9 @@
 
 **Bangla typing on Apple Silicon Macs.** Write with Borno, Avro, or Khipro phonetics, or use the National and Probhat key maps. Borno works offline and keeps your spelling unless you choose a suggestion.
 
-[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.2) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
+[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.3) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
 
-**0.4.2 beta 2 (build 14)** · **macOS 13 or later** · **Apple Silicon only**
+**0.4.2 beta 3 (build 15)** · **macOS 13 or later** · **Apple Silicon only**
 
 [Install](#install-borno) · [Practice in the Guide](#try-it-in-60-seconds) · [Typing layouts](#select-a-layout-and-type) · [Uninstall](#uninstall-borno)
 
@@ -23,7 +23,7 @@
 2. **Enable the input source.** Go to **System Settings → Keyboard → Text Input → Edit → + → Bengali**, then add **Borno**. If it is not listed, save your work, sign out and back in, and try again.
 3. **Select Borno** in the macOS input menu. Open a blank document and try `ami bangla` in **Borno Phonetic**. Press Space to commit **আমি বাংলা**.
 
-[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
+[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
 
 GitHub’s **Source code** ZIP does not contain runnable apps. Intel Macs are not supported by this build.
 
@@ -44,7 +44,7 @@ Choose **National (Jatiya, vowel shortcuts)** to try the optional shortcuts: pre
   <img src="docs/media/borno-national-vowels-light.png" alt="Borno Guide showing the National vowel-shortcut layout. The practice field contains আ ই ঈ, and the practice instructions list keys for each of those vowels." width="744">
 </picture>
 
-*Beta 2’s optional vowel shortcuts, captured in the Guide’s own practice field.*
+*The optional vowel shortcuts, introduced in 0.4.2 Beta 2 and available here.*
 
 ## Select a layout and type
 
@@ -67,6 +67,13 @@ The [National vowel shortcut mode](docs/NATIONAL-VOWELS.md) is separate and opt-
 ## Suggestions are your choice
 
 In **Borno Phonetic**, type `matrrivasha`: the first **Preview** row stays **মাতৃভাশা** while **মাতৃভাষা** appears below it. **Space** keeps what you typed. To insert an alternative, click it or select it with the arrows and press **Return**.
+
+**New in Beta 3:** As you edit the same word, the Preview updates immediately and the panel keeps the previous rows briefly instead of blanking. While new matches load, those rows can’t be selected. [Try the smoother suggestion list](docs/SUGGESTION-REFRESH.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/borno-suggestion-refresh-dark.png">
+  <img src="docs/media/borno-suggestion-refresh-light.png" alt="Borno suggestions while updating. The Preview row shows ভালবাস and old rows stay in place beneath it. The footer reads Updating suggestions." width="306">
+</picture>
 
 Want Borno to remember the word you chose? In **Borno Preferences…**, turn on **Remember my word choices on this Mac**. Next time you type the exact spelling in that layout, a still-available match is highlighted as **Remembered**. **Return** accepts it; **Space** still keeps the preview. **Forget choices** clears the saved choices. Memory is off by default and never learns emoji.
 

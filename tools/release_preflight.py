@@ -273,6 +273,14 @@ Press and release **g**, then press **h** for **আ**. You do not have to enable
 the keyboard to try this. See the [shortcut table](NATIONAL-VOWELS.md).
 Your existing **National (Jatiya, XKB)** selection will not change.
 
+## Try the suggestion refresh
+
+In **Borno Phonetic**, type **bhalo**, wait for suggestions, then add **b**,
+**a**, and **s**. The Preview changes at once. Old suggestions can stay
+visible while the new lookup runs, but cannot be selected. **Space** keeps
+your spelling, and **Return** cannot accept a row from an earlier word.
+See the [practice guide](SUGGESTION-REFRESH.md).
+
 ## Uninstall
 
 1. Switch to **ABC** or another input source and quit **Borno Guide**.
@@ -283,8 +291,8 @@ Your existing **National (Jatiya, XKB)** selection will not change.
    preferences, backups, and other input methods. If Borno still appears in
    the menu, save your work and sign out and back in.
 
-**Roll back instead:** before restoring an older build, reselect
-**National (Jatiya, XKB)** if you were using the new vowel shortcut mode.
+**Roll back instead:** before restoring build 13 or earlier, reselect
+**National (Jatiya, XKB)** if you were using the vowel shortcut mode.
 Switch to ABC before restoring your previous copies. Add Borno again if needed.
 
 **Licenses:** open Show Package Contents → Contents/Resources/Notices in
@@ -343,6 +351,13 @@ Press and release g, then press h for আ, d for ই, or Shift+d for ঈ.
 The original National (Jatiya, XKB) layout is unchanged. For use in other
 apps, select the new layout in Borno’s Typing layout menu.
 
+TRY THE SUGGESTION REFRESH
+
+In Borno Phonetic, type bhalo and wait for suggestions, then add b, a and s.
+Preview changes immediately. The old rows can stay visible while matches
+load, but cannot be selected. Space keeps what you typed; Return cannot
+accept a row from an earlier spelling.
+
 UNINSTALL
 
 1. Switch to ABC or another input source and quit Borno Guide.
@@ -353,9 +368,10 @@ UNINSTALL
    other input methods intact. If Borno still appears in the menu, save your
    work and sign out and back in.
 
-ROLL BACK INSTEAD: Before restoring an older build, reselect National (Jatiya,
-XKB) if you were using the new vowel shortcut mode. Switch to ABC, move the
-beta apps out, and restore your previous copies. Add Borno again if needed.
+ROLL BACK INSTEAD: Before restoring build 13 or earlier, reselect
+National (Jatiya, XKB) if you were using the vowel shortcut mode.
+Switch to ABC, move the beta apps out, and restore your previous copies.
+Add Borno again if needed.
 The optional manual ZIP is not a way around macOS security warnings.
 
 The apps include GPL 3.0 and third-party notices under Contents/Resources/Notices.
@@ -420,9 +436,7 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
         run("ditto", native / "previews", result / "previews")
         (payload / "START-HERE.md").write_text(install_note(version, build_number, beta_tag),
                                               encoding="utf-8")
-        shutil.copyfile(ROOT / "docs/NATIONAL-VOWELS.md", payload / "NATIONAL-VOWELS.md")
-        if beta_tag is None and (version, build_number) == ("0.4.2", "15"):
-            note_name = "TEST-SUGGESTION-CONTINUITY.md"
+        for note_name in ("NATIONAL-VOWELS.md", "SUGGESTION-REFRESH.md"):
             shutil.copyfile(ROOT / "docs" / note_name, payload / note_name)
         verify_apps(payload, (version, build_number))
         needles = markers([ROOT, native, scratch])

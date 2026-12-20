@@ -1,6 +1,6 @@
 # National (Jatiya) vowel shortcuts
 
-Available in Borno 0.4.2 beta 2 (build 14). This is a separate layout. The existing **National (Jatiya, XKB)** mode is unchanged.
+Introduced in Borno 0.4.2 beta 2 (build 14). This is a separate layout. The existing **National (Jatiya, XKB)** mode is unchanged.
 
 **Try without installing:** open **Borno Guide.app**, then **Layouts →
 National (Jatiya, vowel shortcuts)**. Click the practice field. Press

@@ -25,3 +25,7 @@ used in 0.4.2 beta 1, not a screenshot of a user's document.
 ## National vowel shortcuts in 0.4.2 beta 2
 
 `borno-national-vowels-light.png` and `borno-national-vowels-dark.png` use the `guide-national-vowels-*.png` renders from the build 14 Guide tests. Synthetic key presses put **আ ই ঈ** in the practice field. Non-display metadata was removed; pixels were not edited. These are not screenshots of another app or a user’s desktop.
+
+## Suggestion refresh in 0.4.2 Beta 3
+
+`borno-suggestion-refresh-light.png` and `borno-suggestion-refresh-dark.png` use the `candidate-refresh-*-02-refreshing.png` renders from the build 15 controller tests. The synthetic new Preview is **ভালবাস**, with earlier text still drawn below it while the controls are inactive. Pixels were not edited; non-display metadata was removed.

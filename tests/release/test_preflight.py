@@ -94,21 +94,25 @@ class PrivacyAndArchiveTests(unittest.TestCase):
                                     image, archive, markers([]))
 
     def test_only_public_notes_link_to_their_exact_beta_release(self):
-        tag = public_beta_tag("0.4.2", "2")
+        tag = public_beta_tag("0.4.2", "3")
         repo = "https://github.com/TahsinArafat/BornoMac"
-        self.assertEqual(public_asset_base(tag, "14"), "Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED")
+        self.assertEqual(public_asset_base(tag, "15"), "Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED")
         for note in (install_note, installer_note):
             with self.subTest(note=note.__name__):
-                public = note("0.4.2", "14", tag)
-                self.assertIn("0.4.2 beta 2 (build 14)", public.splitlines()[0])
+                public = note("0.4.2", "15", tag)
+                self.assertIn("0.4.2 beta 3 (build 15)", public.splitlines()[0])
                 self.assertIn(f"{repo}/releases/tag/{tag}", public.splitlines()[2])
                 self.assertIn(f"{repo}/releases/download/{tag}/SHA256SUMS", public)
                 self.assertIn(f"{repo}/tree/{tag}", public)
                 self.assertIn("National (Jatiya, vowel shortcuts)", public)
                 self.assertIn("National (Jatiya, XKB)", public)
-                self.assertNotIn("https://", note("0.4.2", "14"))
-        self.assertIn("[shortcut table](NATIONAL-VOWELS.md)", install_note("0.4.2", "14", tag))
-        self.assertIn(f"{repo}/blob/{tag}/docs/START-HERE.md", installer_note("0.4.2", "14", tag))
+                self.assertIn("bhalo", public)
+                self.assertIn("cannot be selected", public)
+                self.assertNotIn("https://", note("0.4.2", "15"))
+        manual = install_note("0.4.2", "15", tag)
+        self.assertIn("[shortcut table](NATIONAL-VOWELS.md)", manual)
+        self.assertIn("[practice guide](SUGGESTION-REFRESH.md)", manual)
+        self.assertIn(f"{repo}/blob/{tag}/docs/START-HERE.md", installer_note("0.4.2", "15", tag))
 
     def test_both_downloads_explain_guide_path_and_retained_uninstall(self):
         for note in (install_note("0.4.1", "10"), installer_note("0.4.1", "10")):

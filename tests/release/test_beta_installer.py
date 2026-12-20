@@ -135,17 +135,17 @@ class BetaInstallerTests(unittest.TestCase):
         self.assertIn("does not sign you out", ui["Conclusion.html"])
 
     def test_public_beta_identifies_exact_release_in_installer(self):
-        version, build, tag = "0.4.2", "14", "v0.4.2-beta.2"
+        version, build, tag = "0.4.2", "15", "v0.4.2-beta.3"
         actual = product_fixture(version, build, tag)
         verify_distribution(actual, version, build, tag)
         self.assertEqual(actual.findtext("title"),
-                         "Borno 0.4.2 beta 2 (build 14) • Unsigned Beta")
+                         "Borno 0.4.2 beta 3 (build 15) • Unsigned Beta")
         with self.assertRaises(BetaInstallerError):
-            verify_distribution(actual, version, build, "v0.4.2-beta.1")
+            verify_distribution(actual, version, build, "v0.4.2-beta.2")
         with self.assertRaises(BetaInstallerError):
             installer_resources(version, build, "v0.4.1-beta.2")
         resources = installer_resources(version, build, tag)
-        self.assertIn("<h1>Borno 0.4.2 beta 2 (build 14)</h1>", resources["Welcome.html"])
+        self.assertIn("<h1>Borno 0.4.2 beta 3 (build 15)</h1>", resources["Welcome.html"])
         repo = "https://github.com/TahsinArafat/BornoMac"
         for page in resources.values():
             self.assertIn(f"{repo}/releases/tag/{tag}", page)

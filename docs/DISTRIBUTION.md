@@ -41,16 +41,16 @@ Developer ID signatures or notarization. From a clean Apple Silicon
 checkout of the exact public source commit intended for the tag, run:
 
 ```sh
-make release-stage-public-beta RELEASE_BETA=2
+make release-stage-public-beta RELEASE_BETA=3
 ```
 
-For **v0.4.2-beta.2 (build 14)**, the target stages just these downloads under
-`build/release-preflight/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-PKG/public-assets/`:
+For **v0.4.2-beta.3 (build 15)**, the target stages just these downloads under
+`build/release-preflight/Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED-PKG/public-assets/`:
 
-- `Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED.dmg`: the unsigned
+- `Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED.dmg`: the unsigned
   Home-only installer and its offline install/uninstall guide.
-- `Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
-  and the offline manual install/uninstall guide and National shortcut table.
+- `Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED-MANUAL.zip`: both apps
+  plus offline install/uninstall, National shortcut, and suggestion refresh guides.
 - `SHA256SUMS`: checksums for those two exact downloads.
 
 The guides in the staged ZIP and DMG link to the release page and corresponding source for that exact beta.

@@ -9,14 +9,14 @@ Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do diffe
 
 ## Download or build
 
-[Borno 0.4.2 beta 2 (build 14)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.2) has two downloads:
+[Borno 0.4.2 beta 3 (build 15)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.3) has two downloads:
 
-- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
-- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
+- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
+- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/Borno-0.4.2-beta.3-build15-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
 
 If those downloads aren’t listed, use a local build from the [README](../README.md#build-locally). Do not use GitHub’s **Source code** ZIP as an installer; it doesn’t contain runnable apps.
 
-Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
+Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.3/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
 
 **The beta is unsigned and unnotarized.** The two apps have local ad-hoc signatures. macOS may block a transferred copy. If it does, stop and use a build made locally from source; don’t disable Gatekeeper, remove quarantine, or grant extra permissions. Manual copying is a different installation route, not a way around macOS security.
 
@@ -66,6 +66,8 @@ The Guide’s layout picker changes only what you see in that window. It does no
 
 With **Borno Phonetic** selected, type `bhalo` in a regular text field and pause. The first row, **ভাল**, shows what you typed. If **ভালো** is offered, select it with the arrow keys, then press **Return** to apply it. **Space** or Return without a selected alternative keeps your spelling. Alternatives won’t appear for every word or in every field.
 
+While you edit the same word, Borno can keep the old rows visible briefly. They cannot be selected, even if the panel is still on screen. The Preview is already current; new rows replace the old ones as soon as they are ready. [Practice the refresh](SUGGESTION-REFRESH.md).
+
 Type `kanna` (**কান্না**) in Borno Phonetic to try an emoji suggestion. To insert 😢, select it and press **Return**, or click its row. Space or ordinary Return keeps the Bengali word. Turn off **Emoji suggestions** in Borno’s input menu to keep word suggestions only.
 
 To turn all suggestions off, open **Borno Preferences…** from Borno’s input menu and turn off **Show offline suggestions in composing layouts**. This doesn’t affect how the layouts convert keys to text. See [how suggestions work](../SUGGESTIONS.md).
@@ -78,7 +80,7 @@ To turn all suggestions off, open **Borno Preferences…** from Borno’s input 
 2. Move the existing **Borno.app** and, if you plan to replace it, **Borno Guide.app** to a backup folder outside their installed locations. Keep old keyboard copies outside both the user and system Input Methods folders.
 3. Install the new copies using the appropriate steps above. If macOS still runs the old version, save your work and sign out and back in. Test with a blank document before discarding your backup.
 
-To roll back from build 14 to an older build, first choose **National (Jatiya, XKB)** if you are using **National (Jatiya, vowel shortcuts)**. Then switch away from Borno, move the new apps out, and restore your backup to the original locations. Sign out and back in if macOS still loads the newer copy.
+If you’re rolling back to build 13 or earlier, first choose **National (Jatiya, XKB)** if you are using **National (Jatiya, vowel shortcuts)**. Then switch away from Borno, move the new apps out, and restore your backup to the original locations. Sign out and back in if macOS still loads the newer copy.
 
 ## Uninstall Borno
 

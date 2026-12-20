@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a local distribution preflight. No installation, keychain or network."""
+"""Verify local distribution assets and optionally stage an unsigned beta. No installation or upload."""
 from __future__ import annotations
 
 import argparse
@@ -183,12 +183,47 @@ def make_env(build: Path) -> dict[str, str]:
     return env
 
 
-def install_note(version: str, build: str) -> str:
-    return f"""# Borno {version} (build {build}) • local preflight
+def public_beta_tag(version: str, number: str) -> str:
+    if not re.fullmatch(r"[1-9][0-9]{0,2}", number):
+        raise PreflightError("public beta number must be an integer from 1 to 999")
+    return f"v{version}-beta.{number}"
 
-**Local test only.** Both apps are ad-hoc signed, not Developer ID-signed or
-notarized. This is not a public installer. Do not disable Gatekeeper or
-remove quarantine. Nothing here automatically installs or enables an input source.
+
+def public_asset_base(tag: str, build: str) -> str:
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]{0,2}", tag):
+        raise PreflightError("invalid public beta tag")
+    if not re.fullmatch(r"[1-9][0-9]*", build):
+        raise PreflightError("invalid public beta build number")
+    return f"Borno-{tag[1:]}-build{build}-macos-arm64-UNSIGNED"
+
+
+def stage_public_assets(result: Path, base: str, image: Path, archive: Path,
+                        needles: tuple[bytes, ...]):
+    """Expose exactly two checked downloads and their checksums, never the build directory."""
+    stage = result / "public-assets"
+    stage.mkdir()
+    checksums = {}
+    for source, name in ((image, f"{base}.dmg"), (archive, f"{base}-MANUAL.zip")):
+        if source.parent != result or source.is_symlink() or not source.is_file():
+            raise PreflightError("invalid unsigned beta asset source")
+        checksums[name] = sha256(source)
+        shutil.copyfile(source, stage / name)
+    checksum_file = stage / "SHA256SUMS"
+    checksum_file.write_text("".join(f"{digest}  {name}\n" for name, digest in checksums.items()),
+                             encoding="utf-8")
+    expected = {**checksums, checksum_file.name: sha256(checksum_file)}
+    if inventory(stage, needles) != expected:
+        raise PreflightError("staged public asset set or checksums differ")
+
+
+def install_note(version: str, build: str, beta_tag: str | None = None) -> str:
+    label = f"{beta_tag[1:]} unsigned beta" if beta_tag else f"{version} local preflight"
+    return f"""# Borno {label} (build {build})
+
+**Test build only.** Both apps are ad-hoc signed, not Developer ID-signed or
+notarized. A downloaded copy can be blocked by macOS. If it is blocked, stop;
+do not disable Gatekeeper or remove quarantine. Nothing here automatically
+installs or enables an input source.
 
 - **Borno Guide.app:** open to browse original engine-backed key maps and
   practice. It does not need to be copied into Input Methods.
@@ -208,12 +243,13 @@ Test with a synthetic word in a blank document before replacing a stable copy.
 """
 
 
-def installer_note(version: str, build: str) -> str:
-    return f"""Borno {version} (build {build}): unsigned local beta
+def installer_note(version: str, build: str, beta_tag: str | None = None) -> str:
+    label = beta_tag[1:] if beta_tag else version
+    return f"""Borno {label} (build {build}): unsigned beta for testing
 
-For local testing. This .pkg is unsigned, and neither it nor its apps
-are notarized. The apps have local ad-hoc signatures. A downloaded copy
-can be blocked by macOS. Do not disable Gatekeeper or strip quarantine.
+This .pkg is unsigned, and neither it nor its apps are notarized. The apps
+have local ad-hoc signatures. A downloaded copy can be blocked by macOS.
+If it is blocked, stop. Do not disable Gatekeeper or strip quarantine.
 This test does not replace a signed public release.
 
 - For Apple Silicon on macOS 13 or later. The only declared install domain
@@ -242,16 +278,22 @@ def make_disk_image(source: Path, image: Path, volume: str, needles: tuple[bytes
         raise PreflightError("machine-specific path in raw disk-image metadata")
 
 
-def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
+def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
+                    public_beta: str | None = None):
+    if public_beta is not None and (allow_dirty or not pkg or not dmg):
+        raise PreflightError("public beta staging requires --pkg --dmg and clean committed source")
     if output("uname", "-m") != "arm64":
         raise PreflightError("build on an Apple Silicon Mac")
     version, build_number = route_version()
+    beta_tag = public_beta_tag(version, public_beta) if public_beta is not None else None
+    public_base = public_asset_base(beta_tag, build_number) if beta_tag else None
     revision = output("git", "rev-parse", "HEAD")
+    source_tree = output("git", "rev-parse", "HEAD^{tree}")
     dirty = bool(output("git", "status", "--porcelain"))
     if dirty and not allow_dirty:
         raise PreflightError("commit the source first or use the explicitly local --allow-dirty check")
     suffix = "working" if dirty else revision[:12]
-    base_name = f"Borno-{version}-build{build_number}-arm64-{suffix}-LOCAL"
+    base_name = public_base or f"Borno-{version}-build{build_number}-arm64-{suffix}-LOCAL"
     name = base_name + ("-PKG" if pkg else "")
     OUTDIR.mkdir(parents=True, exist_ok=True)
     current = OUTDIR / name
@@ -261,7 +303,8 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
         scratch = Path(tmp)
         native = scratch / "native-build"
         result = scratch / "result"
-        payload = scratch / name
+        payload_name = f"{public_base}-MANUAL" if public_base else name
+        payload = scratch / payload_name
         result.mkdir()
         payload.mkdir()
         print("Running the full local test suite with remapped compiler paths…", flush=True)
@@ -282,16 +325,24 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
             run("ditto", native / app, payload / app)
         # Preserve the previews for visual inspection, outside the payload.
         run("ditto", native / "previews", result / "previews")
-        (payload / "START-HERE.md").write_text(install_note(version, build_number), encoding="utf-8")
+        (payload / "START-HERE.md").write_text(install_note(version, build_number, beta_tag),
+                                              encoding="utf-8")
         verify_apps(payload, (version, build_number))
         needles = markers([ROOT, native, scratch])
         manifest = inventory(payload, needles)
         release_info = {
             "version": version, "build": build_number, "arch": "arm64",
             "source_commit": None if dirty else revision, "source_clean": not dirty,
+            "source_tree": None if dirty else source_tree,
             "signing": "ad-hoc", "notarized": False, "publishable": False,
             "files_sha256": manifest,
         }
+        if beta_tag is not None:
+            release_info["beta_channel"] = {
+                "proposed_release_tag": beta_tag,
+                "test_only": True,
+                "publisher_review_required": True,
+            }
         if pkg:
             release_info["beta_installation"] = {
                 "package_signing": "unsigned",
@@ -303,22 +354,24 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
             }
         (payload / "ReleaseInfo.json").write_text(json.dumps(release_info, indent=2) + "\n")
         manifest = inventory(payload, needles)
-        archive = result / (name + ".zip")
+        archive_name = public_base + "-MANUAL.zip" if public_base else name + ".zip"
+        archive = result / archive_name
         write_zip(archive, payload, set(manifest))
-        check_zip(archive, name, set(manifest))
+        check_zip(archive, payload_name, set(manifest))
         extract = scratch / "extract"
         extract.mkdir()
         run("ditto", "-x", "-k", archive, extract)
-        if inventory(extract / name, needles) != manifest:
+        if inventory(extract / payload_name, needles) != manifest:
             raise PreflightError("extracted bytes differ from the staged payload")
-        verify_apps(extract / name, (version, build_number))
+        verify_apps(extract / payload_name, (version, build_number))
         checksums = [f"{sha256(archive)}  {archive.name}"]
+        image = None
         if pkg:
-            beta_name = base_name + "-UNSIGNED-BETA"
+            beta_name = public_base or base_name + "-UNSIGNED-BETA"
             installer = result / (beta_name + ".pkg")
             print("Building and reading the unsigned home-only beta package; not installing…", flush=True)
             package_work = scratch / "package"
-            recovered = build_beta(installer, extract / name, package_work, version, build_number)
+            recovered = build_beta(installer, extract / payload_name, package_work, version, build_number)
             exact_apps = {key: digest for key, digest in manifest.items()
                           if PurePosixPath(key).parts[0] in BUNDLES}
             if inventory(recovered, needles) != exact_apps:
@@ -327,7 +380,8 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
             inventory(package_work / "expanded", needles)
             if any(needle in installer.read_bytes() for needle in needles):
                 raise PreflightError("machine-specific path in raw package metadata")
-            (result / "START-HERE-BETA.txt").write_text(installer_note(version, build_number), encoding="utf-8")
+            (result / "START-HERE-BETA.txt").write_text(installer_note(version, build_number, beta_tag),
+                                                      encoding="utf-8")
             checksums.append(f"{sha256(installer)}  {installer.name}")
             if dmg:
                 image_contents = scratch / "beta-image"
@@ -338,14 +392,19 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
                     raise PreflightError("disk-image stage does not match the verified package")
                 inventory(image_contents, needles)
                 image = result / (beta_name + ".dmg")
-                make_disk_image(image_contents, image, f"Borno {version} Local Beta", needles)
+                volume = f"Borno {beta_tag[1:]} Unsigned Beta" if beta_tag else f"Borno {version} Local Beta"
+                make_disk_image(image_contents, image, volume, needles)
                 checksums.append(f"{sha256(image)}  {image.name}")
         elif dmg:
             image = result / (name + ".dmg")
-            make_disk_image(extract / name, image, f"Borno {version} Local", needles)
+            make_disk_image(extract / payload_name, image, f"Borno {version} Local", needles)
             checksums.append(f"{sha256(image)}  {image.name}")
         shutil.copy2(payload / "ReleaseInfo.json", result)
         (result / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+        if public_base is not None:
+            if image is None:
+                raise PreflightError("public beta image missing")
+            stage_public_assets(result, public_base, image, archive, needles)
         # Publish only within the ignored local build tree, never to a service.
         result.rename(current)
         print("PASS: exact ZIP round trip, bundle identities, strict local signatures, "
@@ -353,7 +412,11 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
         if pkg:
             print("PASS: unsigned PKG, home-only choice evaluation, script-free components, "
                   "and exact signed app payloads; installation not run.")
-        print(current.relative_to(ROOT))
+        if public_base is not None:
+            print("PASS: exact unsigned beta download set and SHA256SUMS; no release or tag created.")
+            print((current / "public-assets").relative_to(ROOT))
+        else:
+            print(current.relative_to(ROOT))
 
 
 def main() -> int:
@@ -362,9 +425,12 @@ def main() -> int:
     parser.add_argument("--pkg", action="store_true", help="also build an unsigned, home-only beta package")
     parser.add_argument("--dmg", action="store_true",
                         help="also build and verify a disk image, wrapping the PKG when selected")
+    parser.add_argument("--public-beta", metavar="NUMBER",
+                        help="stage exactly the verified unsigned DMG, manual ZIP and checksums")
     args = parser.parse_args()
     try:
-        build_preflight(allow_dirty=args.allow_dirty, dmg=args.dmg, pkg=args.pkg)
+        build_preflight(allow_dirty=args.allow_dirty, dmg=args.dmg, pkg=args.pkg,
+                        public_beta=args.public_beta)
     except (PreflightError, BetaInstallerError, subprocess.CalledProcessError,
             subprocess.TimeoutExpired, OSError, ValueError) as error:
         print(f"Borno preflight: {error}", file=sys.stderr)

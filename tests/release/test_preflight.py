@@ -5,7 +5,8 @@ from pathlib import Path
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from release_preflight import PreflightError, check_zip, inventory, markers, write_zip
+from release_preflight import (PreflightError, build_preflight, check_zip, inventory, markers,
+                               public_asset_base, public_beta_tag, stage_public_assets, write_zip)
 
 
 class PrivacyAndArchiveTests(unittest.TestCase):
@@ -51,6 +52,45 @@ class PrivacyAndArchiveTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as package:
                 file = package.getinfo("package/Test.app/Contents/MacOS/Test")
                 self.assertTrue((file.external_attr >> 16) & 0o100)
+
+    def test_public_beta_names_and_clean_preflight_requirement(self):
+        tag = public_beta_tag("0.4.1", "1")
+        self.assertEqual(tag, "v0.4.1-beta.1")
+        self.assertEqual(public_asset_base(tag, "10"), "Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED")
+        for number in ("", "0", "01", "1000", "../../1", "latest", "১"):
+            with self.subTest(number=number), self.assertRaises(PreflightError):
+                public_beta_tag("0.4.1", number)
+        for dirty, dmg, pkg in ((True, True, True), (False, False, True), (False, True, False)):
+            with self.subTest(dirty=dirty, dmg=dmg, pkg=pkg), self.assertRaisesRegex(PreflightError, "clean"):
+                build_preflight(allow_dirty=dirty, dmg=dmg, pkg=pkg, public_beta="1")
+
+    def test_public_beta_stage_excludes_logs_preview_and_raw_package(self):
+        with tempfile.TemporaryDirectory() as dir_:
+            result = Path(dir_).resolve()
+            base = public_asset_base(public_beta_tag("0.4.1", "1"), "10")
+            image, archive = result / "source.dmg", result / "source.zip"
+            image.write_bytes(b"synthetic disk image")
+            archive.write_bytes(b"synthetic archive")
+            for name in ("private-verification.log", "preview.png", "raw.pkg"):
+                (result / name).write_bytes(b"this should never enter public-assets")
+            stage_public_assets(result, base, image, archive, markers([]))
+            published = result / "public-assets"
+            self.assertEqual(sorted(p.name for p in published.iterdir()),
+                             [f"{base}-MANUAL.zip", f"{base}.dmg", "SHA256SUMS"])
+            self.assertEqual((published / f"{base}.dmg").read_bytes(), image.read_bytes())
+            self.assertEqual((published / f"{base}-MANUAL.zip").read_bytes(), archive.read_bytes())
+            self.assertEqual([line.split()[1] for line in (published / "SHA256SUMS").read_text().splitlines()],
+                             [f"{base}.dmg", f"{base}-MANUAL.zip"])
+
+    def test_public_beta_stage_rejects_paths_in_the_downloads(self):
+        with tempfile.TemporaryDirectory() as dir_:
+            result = Path(dir_).resolve()
+            image, archive = result / "source.dmg", result / "source.zip"
+            image.write_bytes(b"path leak is /Users/fake/build")
+            archive.write_bytes(b"synthetic archive")
+            with self.assertRaisesRegex(PreflightError, "machine-specific"):
+                stage_public_assets(result, public_asset_base(public_beta_tag("0.4.1", "1"), "10"),
+                                    image, archive, markers([]))
 
     def test_archive_file_set_and_root_name(self):
         with tempfile.TemporaryDirectory() as dir_:

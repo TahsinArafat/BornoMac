@@ -27,7 +27,7 @@ GUIDE := macos/Guide/BornoGuideData.swift macos/Guide/BornoGuideView.swift macos
 CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoEmoji.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-package-beta release-preflight-test
+.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-package-beta release-stage-public-beta release-preflight-test
 all: app guide
 app: icons pack-check resources
 	test "$$(uname -m)" = arm64
@@ -157,3 +157,7 @@ release-preflight: release-preflight-test
 # Unsigned Home-only .pkg + enclosing .dmg; the verified manual ZIP remains available.
 release-package-beta: release-preflight-test
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/release_preflight.py --pkg --dmg
+
+# Prepare only the unsigned beta download assets; does not create a Git tag or publish.
+release-stage-public-beta: release-preflight-test
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/release_preflight.py --pkg --dmg --public-beta "$(RELEASE_BETA)"

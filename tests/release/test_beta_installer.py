@@ -10,7 +10,7 @@ from beta_installer import (
     verify_distribution, verify_domains_and_choices,
 )
 
-VERSION, BUILD = "0.4.1", "9"
+VERSION, BUILD = "0.4.1", "10"
 
 
 def product_fixture():
@@ -85,7 +85,7 @@ class BetaInstallerTests(unittest.TestCase):
     def test_reject_component_version_redirection_script_restart_or_relocation(self):
         for key, value in (
             ("install-location", "/Applications"),
-            ("version", "0.4.1.10"),
+            ("version", f"{VERSION}.{int(BUILD) + 1}"),
             ("postinstall-action", "restart"),
             ("relocatable", "true"),
         ):

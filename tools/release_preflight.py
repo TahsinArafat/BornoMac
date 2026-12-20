@@ -128,6 +128,7 @@ def verify_apps(folder: Path, expected: tuple[str, str]):
             if not (resources / notice).stat().st_size:
                 raise PreflightError("missing upstream notice")
         run(sys.executable, corresponding / "tools/layouts/compile_avro.py", "--check")
+        run(sys.executable, ROOT / "tools/verify_bornomala.py", resources / "Fonts/Bornomala")
     lexicon = folder / "Borno.app/Contents/Resources/Lexicon"
     for doc in ("borno-bn-v1.tsv", "borno-bn-v1.json", "NOTICE.md"):
         if sha256(lexicon / doc) != sha256(ROOT / "data/bn" / doc):

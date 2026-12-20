@@ -11,6 +11,7 @@ GUIDE_APP := $(BUILD)/Borno Guide.app
 GUIDE_BIN := $(GUIDE_APP)/Contents/MacOS/BornoGuide
 ICONS := $(BUILD)/icons
 PACK := data/bn/borno-bn-v1.tsv
+BORNOMALA := data/fonts/bornomala
 NOTICES := $(APP)/Contents/Resources/Notices
 AVRO_SOURCE := $(NOTICES)/Avro/corresponding-source
 SMOKE_APP := $(BUILD)/smoke/BornoSmoke.app
@@ -22,12 +23,12 @@ SWIFT_REMAP_FLAGS := $(if $(BORNO_REMAP_SOURCE),-Xfrontend -file-prefix-map -Xfr
 SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macos$(MACOS_MIN) \
 	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O $(SWIFT_REMAP_FLAGS)
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
-SHARED := macos/InputMethod/BornoLayout.swift macos/InputMethod/BornoBridge.swift
+SHARED := macos/InputMethod/BornoLayout.swift macos/InputMethod/BornoBridge.swift macos/InputMethod/BornoTypography.swift
 GUIDE := macos/Guide/BornoGuideData.swift macos/Guide/BornoGuideView.swift macos/Guide/BornoGuideWindows.swift
 CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoEmoji.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-package-beta release-stage-public-beta release-preflight-test
+.PHONY: all app core-test fingerprint verify ffi-test controller-test typography-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-package-beta release-stage-public-beta release-preflight-test
 all: app guide
 app: icons pack-check resources
 	test "$$(uname -m)" = arm64
@@ -50,6 +51,7 @@ guide: app
 	@if test -n "$(BORNO_REMAP_SOURCE)"; then xcrun strip -S "$(GUIDE_BIN)"; fi
 	cp "$(ICONS)/Borno.icns" "$(GUIDE_APP)/Contents/Resources/"
 	ditto "$(NOTICES)" "$(GUIDE_APP)/Contents/Resources/Notices"
+	ditto "$(APP)/Contents/Resources/Fonts/Bornomala" "$(GUIDE_APP)/Contents/Resources/Fonts/Bornomala"
 	cp macos/Guide/Info.plist "$(GUIDE_APP)/Contents/Info.plist"
 	plutil -lint "$(GUIDE_APP)/Contents/Info.plist"
 	codesign --force --sign - "$(GUIDE_APP)"
@@ -60,10 +62,12 @@ guide: app
 guide-test: guide
 	"$(GUIDE_BIN)" --smoke-guide
 	xcrun swiftc $(SWIFT_COMMON) -DBORNO_GUIDE_TEST -module-name BornoGuideChecks $(SHARED) $(GUIDE) tests/guide/main.swift "$(LIB)" -framework AppKit -o "$(BUILD)/guide_test"
-	BORNO_GUIDE_PREVIEW_DIRECTORY="$(BUILD)/previews" "$(BUILD)/guide_test"
+	BORNO_GUIDE_PREVIEW_DIRECTORY="$(BUILD)/previews" \
+		BORNO_TEST_FONT_DIRECTORY="$(GUIDE_APP)/Contents/Resources/Fonts/Bornomala" "$(BUILD)/guide_test"
 
 pack-check:
 	python3 tools/verify_release.py
+	python3 tools/verify_bornomala.py
 	python3 tools/layouts/compile_avro.py --check
 	python3 crates/borno-core/data/khipro/compile.py --check
 	PYTHONDONTWRITEBYTECODE=1 python3 tools/dictionary/test_build.py
@@ -73,6 +77,7 @@ resources:
 		"$(AVRO_SOURCE)/crates/borno-core/data/avro" "$(AVRO_SOURCE)/crates/borno-core/src/avro" \
 		"$(AVRO_SOURCE)/tools/layouts"
 	cp "$(PACK)" data/bn/borno-bn-v1.json data/bn/NOTICE.md "$(APP)/Contents/Resources/Lexicon/"
+	ditto "$(BORNOMALA)" "$(APP)/Contents/Resources/Fonts/Bornomala"
 	cp crates/borno-core/data/khipro/bn-khipro.mim crates/borno-core/data/khipro/NOTICE.md "$(NOTICES)/Khipro/"
 	cp crates/borno-core/data/fixed/PROVENANCE.md crates/borno-core/data/fixed/XKB-COPYING.txt "$(NOTICES)/XKB/"
 	cp crates/borno-core/data/avro/NOTICE.md crates/borno-core/data/avro/MPL-1.1.txt \
@@ -106,7 +111,13 @@ ffi-test: app
 controller-test: app
 	xcrun swiftc $(SWIFT_COMMON) -DBORNO_TESTING -module-name BornoChecks $(CONTROLLER) tests/native/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/controller_test"
 	BORNO_PREVIEW_DIRECTORY="$(BUILD)/previews" \
+		BORNO_TEST_FONT_DIRECTORY="$(APP)/Contents/Resources/Fonts/Bornomala" \
 		BORNO_TEST_PACK="$(APP)/Contents/Resources/Lexicon/borno-bn-v1.tsv" "$(BUILD)/controller_test"
+
+typography-test: guide
+	xcrun swiftc $(SWIFT_COMMON) -DBORNO_TESTING -module-name BornoTypographyChecks macos/InputMethod/BornoTypography.swift tests/typography/main.swift -framework AppKit -framework CoreText -o "$(BUILD)/typography_test"
+	BORNO_TEST_FONT_DIRECTORY="$(APP)/Contents/Resources/Fonts/Bornomala" "$(BUILD)/typography_test"
+	BORNO_TEST_FONT_DIRECTORY="$(GUIDE_APP)/Contents/Resources/Fonts/Bornomala" "$(BUILD)/typography_test"
 
 smoke: app
 	mkdir -p "$(SMOKE_APP)/Contents/MacOS" "$(SMOKE_APP)/Contents/Resources"
@@ -124,7 +135,7 @@ fingerprint: app
 	otool -L "$(APP_BIN)"
 	du -sh "$(APP)"
 
-verify: lint core-test ffi-test controller-test guide-test smoke fingerprint
+verify: lint core-test ffi-test controller-test guide-test typography-test smoke fingerprint
 
 bench-bridge: app
 	xcrun swiftc $(SWIFT_COMMON) -module-name BornoBridgeBench $(CONTROLLER) tests/bridge/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/bridge_bench"

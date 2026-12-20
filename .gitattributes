@@ -1,0 +1,4 @@
+# Preserve the exact Codepotro font and SIL license file bytes.
+data/fonts/bornomala/*.ttf -text
+# SIL's verbatim text contains two trailing spaces; do not rewrite it.
+data/fonts/bornomala/OFL-1.0.txt -text whitespace=-blank-at-eol

@@ -1084,6 +1084,26 @@ do {
                 let window = BornoCandidateWindow()
                 window.appearance = appearance
                 let content = BornoCandidateWindow.content(rows: rows, highlight: chosen)
+                let cardFields = content.subviews.flatMap { $0.subviews.compactMap { $0 as? NSTextField } }
+                if ProcessInfo.processInfo.environment["BORNO_TEST_FONT_DIRECTORY"] != nil {
+                    for (index, row) in rows.enumerated() {
+                        let expected = index == chosen ? "Bornomala-Bold" : "Bornomala-Regular"
+                        switch row.kind {
+                        case .typed, .word:
+                            check(cardFields.contains { $0.stringValue == row.text && $0.font?.fontName == expected },
+                                  "native candidate word uses the exact bundled Bengali face")
+                        case .emoji(let title):
+                            check(cardFields.contains { $0.stringValue == title && $0.font?.fontName == expected },
+                                  "Bengali emoji caption uses Bornomala")
+                            check(cardFields.contains { $0.stringValue == row.text
+                                && !($0.font?.fontName.hasPrefix("Bornomala") ?? true) },
+                                  "the emoji glyph uses a system font rather than the Bengali face")
+                        }
+                    }
+                }
+                let heading = content.subviews.compactMap { $0 as? NSTextField }.first
+                check(heading?.font?.fontName.hasPrefix("Bornomala") == false,
+                      "candidate interface text stays on the native system font")
                 window.setContentSize(content.frame.size)
                 window.contentView = content
                 content.layoutSubtreeIfNeeded()

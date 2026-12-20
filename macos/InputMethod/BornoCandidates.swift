@@ -510,11 +510,11 @@ final class BornoCandidateWindow: NSPanel {
                 marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
                 row.addSubview(marker)
             }
-            let bold: NSFont.Weight = selected ? .semibold : .regular
+            let bengali = BornoTypography.bengali(size: 18, emphasis: selected)
             switch entry.kind {
             case .typed:
                 let text = label(entry.text, NSRect(x: 13, y: 3, width: 216, height: 26),
-                                 .systemFont(ofSize: 18, weight: bold), .labelColor)
+                                 bengali, .labelColor)
                 text.setAccessibilityLabel(entry.spoken)
                 row.addSubview(text)
                 row.addSubview(badge("Typed", at: NSRect(x: 236, y: 7, width: 45, height: 20)))
@@ -522,12 +522,13 @@ final class BornoCandidateWindow: NSPanel {
                 panel.literalField = text
             case .word:
                 row.addSubview(label(entry.text, NSRect(x: 13, y: 3, width: 268, height: 26),
-                                     .systemFont(ofSize: 18, weight: bold), .labelColor, decorative: true))
+                                     bengali, .labelColor, decorative: true))
             case .emoji(let title):
                 row.addSubview(label(entry.text, NSRect(x: 13, y: 4, width: 39, height: 26),
                                      .systemFont(ofSize: 20), .labelColor, decorative: true))
                 row.addSubview(label(title, NSRect(x: 57, y: 6, width: 171, height: 22),
-                                     .systemFont(ofSize: 14, weight: bold), .labelColor, decorative: true))
+                                     BornoTypography.bengali(size: 15, emphasis: selected),
+                                     .labelColor, decorative: true))
                 row.addSubview(badge("Emoji", at: NSRect(x: 236, y: 7, width: 45, height: 20)))
             }
             if i > 0 {

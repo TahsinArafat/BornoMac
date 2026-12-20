@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
@@ -7,6 +8,33 @@ var checks = 0
 func check(_ condition: @autoclosure () -> Bool, _ hint: String) {
     checks += 1
     if !condition() { fatalError(hint) }
+}
+
+let rightOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40)
+let leftOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
+let physicalModifiers: [NSEvent.ModifierFlags] = [[], .shift, rightOption, [.shift, rightOption]]
+let keyCodes = Dictionary(uniqueKeysWithValues: BornoPhysicalKey.ansiByKeyCode.map { ($0.value, $0.key) })
+
+func sendKey(_ window: NSWindow, _ code: UInt16, flags: NSEvent.ModifierFlags = [],
+             text: String = "§", repeatKey: Bool = false) {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                characters: text, charactersIgnoringModifiers: text,
+                                isARepeat: repeatKey, keyCode: code)!
+    window.sendEvent(event)
+}
+
+func typePhysical(_ window: NSWindow, _ keys: String) {
+    for key in keys.utf8 {
+        let shift = (65...90).contains(key)
+        guard let code = keyCodes[shift ? key + 32 : key] else { fatalError("bad fixture key") }
+        sendKey(window, code, flags: shift ? .shift : [])
+    }
+}
+
+func focusFixed(_ window: NSWindow, _ view: BornoGuideView) {
+    check(window.makeFirstResponder(view.testFixedEditor) && window.firstResponder === view.testFixedEditor,
+          "the Guide's fixed practice is a native focusable text editor")
 }
 
 let starter: [(BornoLayout, String, String)] = [
@@ -49,6 +77,14 @@ for layout in [BornoLayout.national, .probhat] {
         for button in guide.testTiles where button.isEnabled { button.performClick(nil) }
         let expected = rows.flatMap { $0 }.compactMap(\.output).joined()
         check(guide.testResult == expected, "clicks insert exact native key outputs, without display dotted circles")
+        guide.testClear()
+        focusFixed(window, guide)
+        for cell in rows.flatMap({ $0 }) {
+            let key = cell.key.utf8.first!
+            sendKey(window, keyCodes[key]!, flags: physicalModifiers[level])
+        }
+        check(guide.testResult == expected,
+              "NSWindow key events insert all exact native key outputs and ignore unmapped keys")
         check(!window.isVisible, "test does not show or activate a user window")
     }
 }
@@ -59,6 +95,54 @@ for (layout, key, layer, answer) in [
 ] {
     check(BornoGuideData.fixedKeys(for: layout, layer: layer).flatMap({ $0 })
         .first(where: { $0.key == key })?.output == answer, "documented pinned XKB mappings")
+}
+
+for (layout, sample) in [(BornoLayout.national, "fhQVh"), (.probhat, "baLla")] {
+    let window = BornoGuideWindows.standalone()
+    let guide = window.contentView as! BornoGuideView
+    guide.testSelect(layout, level: 3) // the keycap tab must not control physical input
+    focusFixed(window, guide)
+    check(guide.testModifierControl.nextKeyView === guide.testFixedEditor,
+          "Tab can reach fixed practice before cycling through all keycaps")
+    check(guide.testFixedEditor.accessibilityLabel()?.contains(layout.title) == true,
+          "the practice field exposes its layout to accessibility")
+    typePhysical(window, sample)
+    check(guide.testResult == "বাংলা", "documented physical sequence types বাংলা regardless of keycap tab")
+    sendKey(window, UInt16(kVK_Space), text: " ")
+    sendKey(window, keyCodes[52]!, flags: rightOption)
+    check(guide.testResult == "বাংলা " + (layout == .national ? "৳" : "৷"),
+          "right Option physical number uses pinned layer two")
+    sendKey(window, keyCodes[52]!, flags: [.shift, rightOption])
+    check(guide.testResult.hasSuffix("৲"), "Shift + Right Option reaches pinned layer three")
+    sendKey(window, keyCodes[52]!, flags: leftOption)
+    sendKey(window, keyCodes[52]!, flags: .option)
+    check(guide.testResult == "বাংলা " + (layout == .national ? "৳" : "৷") + "৲",
+          "generic or Left Option is not remapped as Right Option")
+    sendKey(window, UInt16(kVK_Delete), text: "\u{7f}")
+    check(!guide.testResult.hasSuffix("৲"), "native backspace removes the previous character")
+    let focused = guide.testResult
+    sendKey(window, UInt16(kVK_Escape), text: "\u{1b}")
+    check(window.firstResponder !== guide.testFixedEditor && guide.testResult == focused,
+          "Escape leaves the practice field without deleting the draft")
+    focusFixed(window, guide)
+    guide.testFixedEditor.selectAll(nil)
+    typePhysical(window, layout == .national ? "f" : "b")
+    check(guide.testResult == "ব", "native selection is replaced at the editor caret")
+    sendKey(window, keyCodes[layout == .national ? 106 : 107]!, repeatKey: true)
+    check(guide.testResult == "বক", "a repeating physical key is still a single position per event")
+    guide.testClear()
+    check(guide.testResult.isEmpty && window.firstResponder === guide.testFixedEditor,
+          "Clear restores focus without leaving stale text")
+    check(guide.testFixedEditor.performValidatedReplacement(in: .init(location: 0, length: 0),
+        with: NSAttributedString(string: String(repeating: "ব", count: 170))),
+          "fixed practice can hold its bounded local text")
+    typePhysical(window, layout == .national ? "f" : "b")
+    check(guide.testResult.utf8.count == 510, "fixed practice does not exceed the existing byte cap")
+    guide.testSelect(layout == .national ? .probhat : .national)
+    check(guide.testResult.isEmpty, "changing fixed layouts resets previously mapped text")
+    guide.testSelect(.borno)
+    check(guide.testResult == "আমি বাংলা" && window.firstResponder !== guide.testFixedEditor,
+          "switching to phonetics keeps its original practice behavior and leaves fixed focus")
 }
 
 // Exercise the same controls used by the real companion; no preferences or
@@ -85,7 +169,7 @@ guide.testSetup()
 check(guide.testSetupVisible, "standalone CTA also routes to setup")
 guide.showLayout(.probhat)
 check(guide.testPage == .layouts && guide.testLayout == .probhat &&
-      !guide.testPracticeInputVisible && guide.testTiles.count == 47,
+      !guide.testPracticeInputVisible && guide.testFixedPracticeVisible && guide.testTiles.count == 47,
       "the input-menu route opens its current layout without a Roman field for fixed maps")
 guide.testNavigate(.overview)
 guide.testStarter()
@@ -131,6 +215,14 @@ let native = NSFont.systemFont(ofSize: 23, weight: .medium).fontName
 check(fontName(in: mixed, at: "ASCII") == native && fontName(in: mixed, at: "🧪") == native,
       "Latin and emoji use ordinary native fallback")
 guide.testSelect(.national)
+focusFixed(window, guide)
+typePhysical(window, "fhQVh")
+check(fontName(in: guide.testResultRuns, at: "বাংলা") == BornoTypography.bengali(size: 22).fontName,
+      "the native physical editor displays practice in the bundled Bengali face")
+if bundledFontMode {
+    check(fontName(in: guide.testResultRuns, at: "বাংলা") == "Bornomala-Regular",
+          "actual fixed practice uses Bornomala, not the system Bengali fallback")
+}
 guard let sign = guide.testTileGlyphs.first(where: { $0.string.contains("◌া") })
     else { fatalError("National contains a key with a dotted-circle vowel") }
 check(fontName(in: sign, at: "◌া") == BornoTypography.bengali(size: 18).fontName,
@@ -166,6 +258,15 @@ if let path = ProcessInfo.processInfo.environment["BORNO_GUIDE_PREVIEW_DIRECTORY
                     check(view.testSetupVisible, "setup tab surfaces manual onboarding")
                 } else if page != "overview" {
                     view.testSelect(layout, level: level)
+                   if layout.isFixed {
+                       focusFixed(window, view)
+                       typePhysical(window, layout == .national ? "fhQVh" : "baLla")
+                       if level == 2 {
+                           sendKey(window, UInt16(kVK_Space), text: " ")
+                           sendKey(window, UInt16(kVK_ANSI_R), flags: rightOption)
+                       }
+                       check(view.testResult.hasPrefix("বাংলা"), "fixed-layout screenshot includes real physical practice")
+                   }
                 }
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!

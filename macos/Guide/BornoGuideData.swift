@@ -18,15 +18,15 @@ enum BornoGuideData {
         else { return [] }
         return ansiRows.map { row in
             row.utf8.map { key in
-                let edit = bridge.step(.physical(key, UInt8(layer)))
-                let output = if let edit, edit.operation == BORNO_EDIT_INSERT, edit.consumed {
-                    edit.text
-                } else {
-                    String?.none
-                }
-                return (String(UnicodeScalar(key)), output)
+                (String(UnicodeScalar(key)), fixedOutput(bridge: bridge, key: key, layer: UInt8(layer)))
             }
         }
+    }
+
+    static func fixedOutput(bridge: BornoBridge, key: UInt8, layer: UInt8) -> String? {
+        guard let edit = bridge.step(.physical(key, layer)), edit.operation == BORNO_EDIT_INSERT,
+              edit.consumed else { return nil }
+        return edit.text
     }
 
     static func display(_ output: String?) -> String {

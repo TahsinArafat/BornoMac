@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 private final class GuidePage: NSView {
     override var isFlipped: Bool { true }
@@ -72,6 +73,119 @@ private final class GuideTile: NSButton {
     #endif
 }
 
+/// A private preview editor, not an input method. It receives only events
+/// AppKit dispatches while this view is focused in the Guide window.
+private final class GuideFixedPracticeEditor: NSTextView {
+    private var bridge: BornoBridge?
+    private static let byteLimit = 512
+
+    func configure(layout: BornoLayout) {
+        bridge = layout.isFixed ? BornoBridge(layout: layout) : nil
+        setAccessibilityLabel("\(layout.title) practice input")
+        clearPractice()
+    }
+
+    func clearPractice() {
+        string = ""
+        setSelectedRange(NSRange(location: 0, length: 0))
+        breakUndoCoalescing()
+        undoManager?.removeAllActions(withTarget: self)
+        needsDisplay = true
+    }
+
+    @discardableResult
+    func insertPractice(_ value: String) -> Bool {
+        let range = selectedRange()
+        let length = (string as NSString).length
+        guard range.location <= length, range.length <= length - range.location else { return false }
+        let styled = BornoGuideView.bengaliDisplay(value, size: 22, weight: .regular, color: .labelColor)
+        guard performValidatedReplacement(in: range, with: styled) else { return false }
+        let end = range.location + value.utf16.count
+        setSelectedRange(NSRange(location: end, length: 0))
+        scrollRangeToVisible(selectedRange())
+        return true
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if let replacementString {
+            let current = string as NSString
+            guard affectedCharRange.location <= current.length,
+                  affectedCharRange.length <= current.length - affectedCharRange.location,
+                  replacementString.utf8.prefix(Self.byteLimit + 1).count <= Self.byteLimit,
+                  current.replacingCharacters(in: affectedCharRange, with: replacementString).utf8.count
+                    <= Self.byteLimit else { return false }
+        }
+        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+    }
+
+    override func didChangeText() {
+        // Reapply one face per grapheme after edits so a joiner/vowel added
+        // at a different keypress does not split an existing Bengali run.
+        if let storage = textStorage, storage.length > 0 {
+            let styled = BornoGuideView.bengaliDisplay(storage.string, size: 22, weight: .regular, color: .labelColor)
+            storage.beginEditing()
+            styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attributes, range, _ in
+                storage.setAttributes(attributes, range: range)
+            }
+            storage.endEditing()
+        }
+        super.didChangeText()
+        needsDisplay = true
+    }
+
+    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    override func keyDown(with event: NSEvent) {
+        guard let bridge, window?.firstResponder === self else {
+            super.keyDown(with: event)
+            return
+        }
+        let flags = event.modifierFlags
+        if !flags.intersection([.command, .control]).isEmpty {
+            // Do not take native shortcuts such as Copy, Undo, or Select All.
+            super.keyDown(with: event)
+            return
+        }
+        if let stroke = BornoPhysicalKey.stroke(for: event) {
+            if let value = BornoGuideData.fixedOutput(bridge: bridge, key: stroke.key, layer: stroke.layer) {
+                insertPractice(value)
+            }
+            // An unmapped position has no practice output. Do not let the
+            // currently selected OS input method re-interpret that key here.
+            return
+        }
+        switch Int(event.keyCode) {
+        case kVK_Tab:
+            if flags.contains(.shift) { window?.selectPreviousKeyView(self) }
+            else { window?.selectNextKeyView(self) }
+        case kVK_Escape:
+            // Explicitly resign even when macOS full-keyboard navigation is
+            // off and there is no preceding focusable control.
+            window?.makeFirstResponder(nil)
+        case kVK_Space where !flags.contains(.option):
+            insertPractice(" ")
+        case kVK_Return, kVK_ANSI_KeypadEnter:
+            insertPractice("\n")
+        case kVK_Delete, kVK_ForwardDelete, kVK_LeftArrow, kVK_RightArrow,
+             kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown:
+            // The native editor implements grapheme deletion and selection.
+            interpretKeyEvents([event])
+        default:
+            break
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty else { return }
+        let point = NSPoint(x: textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0),
+                            y: textContainerOrigin.y + 2)
+        NSAttributedString(string: "Click here and type on your keyboard", attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor,
+        ]).draw(at: point)
+    }
+}
+
 /// One companion view, reused by the standalone app and the input menu.
 /// Its layout selection and practice text belong only to this window.
 final class BornoGuideView: NSView, NSTextFieldDelegate {
@@ -93,7 +207,6 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     private var selected: BornoLayout
     private var page: Page
     private var level = 0
-    private var fixedPractice = ""
     private var keys: [String?] = []
     private var examples: [BornoGuideExample] = []
     private let backdrop = NSBox()
@@ -145,6 +258,8 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     private let practiceTitle = BornoGuideView.label("Offline practice", 16, .semibold)
     private let practiceNote = BornoGuideView.label("", 12, faint: true)
     private let practiceInput = NSTextField()
+    private let fixedEditor = GuideFixedPracticeEditor(frame: .zero)
+    private let fixedScroll = NSScrollView()
     private let result = BornoGuideView.label("", 23, .medium)
     private let clear = NSButton(title: "Clear", target: nil, action: nil)
 
@@ -196,7 +311,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
     /// Keep Roman key labels, symbols and emoji drawn with the host's normal
     /// fallback. Use the bundled face for Bengali graphemes, not the whole row.
-    private static func bengaliDisplay(_ value: String, size: CGFloat, weight: NSFont.Weight,
+    fileprivate static func bengaliDisplay(_ value: String, size: CGFloat, weight: NSFont.Weight,
                                       emphasis: Bool = false, color: NSColor,
                                       style: NSParagraphStyle? = nil) -> NSAttributedString {
         var attributes: [NSAttributedString.Key: Any] = [
@@ -293,10 +408,32 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         practiceInput.delegate = self
         practiceInput.setAccessibilityLabel("Practice input")
         practiceInput.setAccessibilityHelp("Text stays here. Nothing is sent or saved.")
+        fixedEditor.setAccessibilityHelp("Focus here to type using the selected positional layout. Hold Shift or Right Option for extra characters. Unmapped keys are ignored. Text stays in this window.")
+        fixedEditor.textContainerInset = NSSize(width: 8, height: 7)
+        fixedEditor.isRichText = true
+        fixedEditor.importsGraphics = false
+        fixedEditor.usesFontPanel = false
+        fixedEditor.allowsUndo = true
+        fixedEditor.autoresizingMask = [.width]
+        fixedEditor.isVerticallyResizable = true
+        fixedEditor.isHorizontallyResizable = false
+        fixedEditor.textContainer?.widthTracksTextView = true
+        fixedEditor.isContinuousSpellCheckingEnabled = false
+        fixedEditor.isGrammarCheckingEnabled = false
+        fixedEditor.isAutomaticSpellingCorrectionEnabled = false
+        fixedEditor.isAutomaticQuoteSubstitutionEnabled = false
+        fixedEditor.isAutomaticDashSubstitutionEnabled = false
+        fixedEditor.isAutomaticTextReplacementEnabled = false
+        fixedEditor.isAutomaticTextCompletionEnabled = false
+        fixedEditor.isAutomaticLinkDetectionEnabled = false
+        fixedScroll.borderType = .bezelBorder
+        fixedScroll.hasVerticalScroller = true
+        fixedScroll.autohidesScrollers = true
+        fixedScroll.documentView = fixedEditor
         result.setAccessibilityLabel("Practice result")
         configure(clear, #selector(clearPractice(_:)), help: "Clear this window’s practice text.")
         [profileTitle, profiles, source, explanation, levels, explorer, practice].forEach(layouts.addSubview)
-        [practiceTitle, practiceNote, practiceInput, result, clear].forEach(practice.addSubview)
+        [practiceTitle, practiceNote, practiceInput, result, fixedScroll, clear].forEach(practice.addSubview)
 
         [setupHeading, setupNote].forEach(setup.addSubview)
         setupSteps.forEach(setup.addSubview)
@@ -371,8 +508,13 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         practiceNote.frame = NSRect(x: 15, y: 38, width: width - 30, height: 18)
         clear.frame = NSRect(x: width - 84, y: 64, width: 72, height: 28)
         practiceInput.frame = NSRect(x: 15, y: 63, width: width - 105, height: 29)
-        result.frame = NSRect(x: 15, y: selected.isFixed ? 70 : 99,
-                              width: width - (selected.isFixed ? 106 : 30), height: 35)
+        fixedScroll.frame = NSRect(x: 15, y: 62, width: width - 105, height: 62)
+        if !fixedScroll.isHidden {
+            let viewport = fixedScroll.contentSize
+            fixedEditor.minSize = viewport
+            fixedEditor.setFrameSize(NSSize(width: viewport.width, height: max(fixedEditor.frame.height, viewport.height)))
+        }
+        result.frame = NSRect(x: 15, y: 99, width: width - 30, height: 35)
         placeTiles()
     }
 
@@ -388,6 +530,9 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     }
 
     func showPage(_ next: Page) {
+        if next != .layouts && window?.firstResponder === fixedEditor {
+            window?.makeFirstResponder(navigation)
+        }
         page = next
         navigation.selectedSegment = next.rawValue
         overview.isHidden = next != .overview
@@ -402,6 +547,9 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     }
 
     private func setLayout(_ layout: BornoLayout) {
+        if !layout.isFixed && window?.firstResponder === fixedEditor {
+            window?.makeFirstResponder(profiles)
+        }
         selected = layout
         profiles.selectItem(at: BornoLayout.allCases.firstIndex(of: layout) ?? 0)
         level = 0
@@ -411,19 +559,27 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     private func showLayout() {
         source.stringValue = BornoGuideData.source(for: selected)
         explanation.stringValue = selected.isFixed
-            ? "Physical US-ANSI positions. A dash means macOS handles the key."
+            ? "Physical US-ANSI keys. Hold Shift or Right Option while typing. A dash means unmapped."
             : (selected == .latin ? "Borno does not change the host’s text in this mode."
                 : "Click an example to try it. The next key can change the letters you see.")
-        practiceNote.stringValue = selected.isFixed
-            ? "Click keycaps in the selected layer. This does not change your keyboard."
-            : "Use ABC to type Roman keys here. The preview does not test the installed keyboard."
+        if selected.isFixed {
+            let example = selected == .national ? "f h Shift-Q Shift-V h" : "b a Shift-L l a"
+            practiceNote.attributedStringValue = Self.bengaliDisplay(
+                "Type in the field or click keycaps. Try \(example) → বাংলা.",
+                size: 12, weight: .regular, color: .secondaryLabelColor)
+        } else {
+            practiceNote.stringValue = "Use ABC to type Roman keys here. The preview does not test the installed keyboard."
+        }
         let names = selected.isFixed ? BornoGuideData.layers : BornoGuideData.groups
         for (i, title) in names.enumerated() { levels.setLabel(title, forSegment: i) }
-        levels.setAccessibilityLabel(selected.isFixed ? "Key modifier layer" : "Phonetic example category")
+        levels.setAccessibilityLabel(selected.isFixed ? "Keycap modifier layer" : "Phonetic example category")
+        levels.setAccessibilityHelp(selected.isFixed ? "Changes the displayed and clickable keycaps, not the physical typing modifiers." : nil)
         levels.selectedSegment = level
         levels.isHidden = selected == .latin
         practiceInput.isHidden = selected.isFixed
-        fixedPractice = ""
+        fixedScroll.isHidden = !selected.isFixed
+        result.isHidden = selected.isFixed
+        fixedEditor.configure(layout: selected)
         practiceInput.stringValue = BornoGuideData.initialPractice(for: selected)
         updateResult()
         rebuildTiles()
@@ -437,9 +593,14 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         case .layouts:
             var controls: [NSView] = [profiles]
             if !levels.isHidden { controls.append(levels) }
-            controls += explorer.subviews.compactMap { $0 as? NSButton }.filter(\.isEnabled)
-            if !practiceInput.isHidden { controls.append(practiceInput) }
-            controls.append(clear)
+            if selected.isFixed {
+                // Reach physical practice without tabbing past 47 keycaps.
+                controls += [fixedEditor, clear]
+                controls += explorer.subviews.compactMap { $0 as? NSButton }.filter(\.isEnabled)
+            } else {
+                controls += explorer.subviews.compactMap { $0 as? NSButton }.filter(\.isEnabled)
+                controls += [practiceInput, clear]
+            }
             tail = controls
         }
         let loop: [NSView] = [navigation] + tail
@@ -529,8 +690,8 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     }
 
     private func updateResult() {
-        let value = selected.isFixed ? fixedPractice
-            : BornoGuideData.practice(practiceInput.stringValue, layout: selected)
+        guard !selected.isFixed else { return }
+        let value = BornoGuideData.practice(practiceInput.stringValue, layout: selected)
         result.attributedStringValue = Self.bengaliDisplay(value.isEmpty ? "Your Bangla preview appears here" : value,
             size: 23, weight: .medium, color: value.isEmpty ? .placeholderTextColor : .labelColor)
         result.setAccessibilityValue(value.isEmpty ? "No practice text" : value)
@@ -568,21 +729,31 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func tryKey(_ sender: NSButton) {
-        guard keys.indices.contains(sender.tag), let value = keys[sender.tag],
-              fixedPractice.utf8.count + value.utf8.count <= 512 else { return }
-        fixedPractice += value
-        updateResult()
+        guard selected.isFixed, keys.indices.contains(sender.tag), let value = keys[sender.tag] else { return }
+        fixedEditor.insertPractice(value)
     }
 
     @objc private func clearPractice(_ sender: Any?) {
-        fixedPractice = ""
-        practiceInput.stringValue = ""
-        updateResult()
+        if selected.isFixed {
+            fixedEditor.clearPractice()
+            window?.makeFirstResponder(fixedEditor)
+        } else {
+            practiceInput.stringValue = ""
+            updateResult()
+        }
     }
 
     #if BORNO_GUIDE_TEST
-    var testResult: String { result.stringValue }
-    var testResultRuns: NSAttributedString { result.attributedStringValue }
+    var testResult: String { selected.isFixed ? fixedEditor.string : result.stringValue }
+    var testResultRuns: NSAttributedString {
+        if selected.isFixed, let value = fixedEditor.textStorage {
+            return NSAttributedString(attributedString: value)
+        }
+        return result.attributedStringValue
+    }
+    var testFixedEditor: NSTextView { fixedEditor }
+    var testFixedPracticeVisible: Bool { !fixedScroll.isHidden }
+    var testModifierControl: NSView { levels }
     var testSampleRuns: NSAttributedString { sampleResult.attributedStringValue }
     func testPractice(_ value: String) {
         practiceInput.stringValue = value

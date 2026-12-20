@@ -548,30 +548,14 @@ final class BornoInputController: IMKInputController {
         return NSScreen.screens.contains { $0.frame.contains(coordinate) }
     }
 
-    private static let ansiByKeyCode: [UInt16: UInt8] = [
-        0: 97, 1: 115, 2: 100, 3: 102, 4: 104, 5: 103, 6: 122, 7: 120, 8: 99, 9: 118,
-        11: 98, 12: 113, 13: 119, 14: 101, 15: 114, 16: 121, 17: 116,
-        18: 49, 19: 50, 20: 51, 21: 52, 22: 54, 23: 53, 24: 61, 25: 57, 26: 55, 27: 45,
-        28: 56, 29: 48, 30: 93, 31: 111, 32: 117, 33: 91, 34: 105, 35: 112,
-        37: 108, 38: 106, 39: 39, 40: 107, 41: 59, 42: 92, 43: 44, 44: 47,
-        45: 110, 46: 109, 47: 46, 50: 96,
-    ] // Carbon kVK_ANSI_* positions; values are unshifted ASCII.
 
     private func normalize(_ event: NSEvent) -> BornoKey {
         let modifiers = event.modifierFlags
         if !modifiers.intersection([.command, .control, .function]).isEmpty { return .finalize }
         if activeLayout.isFixed {
-            let option = modifiers.contains(.option)
-            // IOKit hidsystem/IOLLEvent.h: device right/left alternate masks.
-            // Reject a generic Option flag with no side, or any left Option.
-            let rightOption = modifiers.rawValue & 0x60 == 0x40
-            if option && !rightOption { return .finalize }
-            if !option && server()?.lastKeyEventWasDeadKey() == true { return .finalize }
-            if let key = Self.ansiByKeyCode[event.keyCode] {
-                let layer: UInt8 = (modifiers.contains(.shift) ? 1 : 0) | (option ? 2 : 0)
-                return .physical(key, layer)
-            }
-            return .finalize
+            if !modifiers.contains(.option) && server()?.lastKeyEventWasDeadKey() == true { return .finalize }
+            guard let stroke = BornoPhysicalKey.stroke(for: event) else { return .finalize }
+            return .physical(stroke.key, stroke.layer)
         }
         if modifiers.contains(.option) || server()?.lastKeyEventWasDeadKey() == true { return .finalize }
         switch event.keyCode {

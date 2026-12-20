@@ -1,81 +1,73 @@
 # Borno | বর্ণ
 
-**Offline Bangla typing for Apple Silicon Macs.** Use a phonetic layout or a positional keyboard. The three phonetic layouts offer optional offline suggestions without changing what you type unless you choose a suggestion.
+**An offline Bangla keyboard for Apple Silicon Macs.** Type phonetically with Borno, Avro, or Khipro, or use physical key layouts for Jatiya and Probhat. Optional suggestions never replace your spelling unless you choose one.
 
-[Start here](docs/START-HERE.md) · [Layout reference](LAYOUTS.md) · [Suggestions](SUGGESTIONS.md) · [Release candidate notes](RELEASE-0.4.0-rc.1.md)
+[Install](#install-borno) · [Uninstall](#uninstall-borno) · [Setup guide](docs/START-HERE.md) · [Layout reference](LAYOUTS.md) · [Suggestions](SUGGESTIONS.md)
 
-## Try it in 60 seconds
+## Get Borno
 
-Already have Borno enabled? Choose **Borno** from the macOS input menu, reopen that menu, and choose **Typing layout → Borno Phonetic**. In a blank TextEdit document, type `ami bangla likhi.` and press Space. You should see **আমি বাংলা লিখি।**
+Borno targets **macOS 13 or later on Apple Silicon**. There is no Intel build.
 
-On this checkout, **Layout Guide…** in the input menu or Preferences opens the visual reference. To browse layouts before installing, build and open **Borno Guide.app**:
+Look for **0.4.1 beta.1 (build 10)** on [GitHub Releases](https://github.com/TahsinArafat/BornoMac/releases). Choose the unsigned **DMG** for the beta installer or the **UNSIGNED-MANUAL.zip** for manual copying. If those files aren’t listed, use a local build. The **Source code** ZIP doesn’t contain runnable apps.
+
+| What you have | How to use it |
+| --- | --- |
+| A **manual or local ZIP** with the two apps | Open it and follow [manual installation](docs/START-HERE.md#install-borno). Only **Borno.app** goes into Input Methods. |
+| An **unsigned beta** `.pkg` or `.dmg` | Use the instructions that come with it. The beta is not notarized. If macOS blocks it, stop rather than bypassing the warning. |
+| A **source checkout** | Build both apps using the commands below, then follow [manual installation](docs/START-HERE.md#install-borno). |
+
+**Borno Guide.app** is optional. Open it to try a sample, explore the key maps, practice offline, or read the setup steps without enabling the keyboard. Choosing a layout in the Guide only changes its preview. It does not change the keyboard you use in other apps.
+
+## Install Borno
+
+1. **Manual ZIP or local build:** In Finder, copy only **Borno.app** to `~/Library/Input Methods/`. Keep **Borno Guide.app** outside that folder, for example in `~/Applications/`.
+2. **Beta DMG instead:** Open the included `.pkg` and follow its instructions. It does not enable Borno for you. If macOS blocks the unsigned package, do not bypass the warning.
+3. For either route, go to **System Settings → Keyboard → Text Input → Edit → + → Bengali**, then add **Borno**. If it does not appear, save your work, sign out and back in, then try again.
+
+See the [step-by-step install guide](docs/START-HERE.md#install-borno), or [back up your current copy first](docs/START-HERE.md#update-or-roll-back) if you’re updating.
+
+## Select a layout and type
+
+Choose **Borno** from the macOS input menu. Reopen it and choose **Typing layout → Borno Phonetic**. In a blank TextEdit document, type `ami bangla likhi.` and press Space. You should see **আমি বাংলা লিখি।**
+
+In the current Guide build, **Layout Guide…** in the Borno input menu or **Borno Preferences…** opens the key map for the selected layout. The historical 0.4.0 RC1 build predates the Guide.
+
+| Layout | Try this |
+| --- | --- |
+| Borno Phonetic | `ami bangla likhi.` → আমি বাংলা লিখি। |
+| Avro Phonetic (iAvro) | `ngO` → ঙ্গো |
+| Khipro Classic | `baxla` → বাংলা |
+| National (Jatiya, XKB) | Physical `fhQVh` → বাংলা |
+| Probhat (XKB) | Physical `baLla` → বাংলা |
+| Latin pass-through | macOS handles the text and shortcuts normally. |
+
+In the physical key examples, uppercase means hold Shift. These layouts aren’t interchangeable with similarly named Windows or other desktop keyboards. The [layout reference](LAYOUTS.md) names the exact variants.
+
+**Suggestions:** In Borno Phonetic, type `bhalo` and pause. If the panel is shown, **ভাল** is your typed form. If **ভালো** is offered, select it with the arrow keys, then press **Return**. Space and Return without a selection keep what you typed. In beta.1, `kanna` (**কান্না**) can also offer 😢; it’s never inserted unless you choose it.
+
+## Uninstall Borno
+
+1. Switch to **ABC** or another input source. In **System Settings → Keyboard → Text Input → Edit**, select **Borno** and click **−**.
+2. Quit Borno Guide. Move only the installed **Borno.app** and, if you no longer need it, **Borno Guide.app** to Trash. Keep your preferences and any backup.
+3. If Borno still appears in the input menu, save your work and sign out and back in.
+
+See the [uninstall guide](docs/START-HERE.md#uninstall-borno), [update and rollback steps](docs/START-HERE.md#update-or-roll-back), or [first-key troubleshooting](docs/START-HERE.md#first-key-delay).
+
+## Build locally
+
+On Apple Silicon, use Xcode Command Line Tools, Rust 1.85+ and Python 3.10+:
 
 ```sh
 make BUILD="$PWD/build/local" guide
 open "$PWD/build/local/Borno Guide.app"
 ```
 
-The guide shows the fixed keyboard’s four modifier layers and lets you practice with the local engine. Practice does **not** change your active macOS input source or verify typing in other apps. The already-built **0.4.0 RC1** predates the guide; it has **Typing layout** and **Borno Preferences…**, but does not have **Layout Guide…**.
+The `guide` target builds **both** apps. Building or opening the Guide does not install or select an input source. `make verify` runs the native and Rust tests; `make verify-headless` is the source-only CI check. These tests don’t establish live typing behavior in every editor.
 
-## Install status
+**Packaging:** The current development version is **0.4.1**. From a clean checkout, `make release-preflight` builds a checked local ZIP; `make release-package-beta` also produces a home-only unsigned `.pkg` and a DMG containing it. See the [distribution checklist](docs/DISTRIBUTION.md). Neither command installs, contacts Apple, or publishes anything.
 
-| What you have | What to do |
-| --- | --- |
-| **Source checkout** | On Apple Silicon, run `make BUILD="$PWD/build/local" app guide`. Then follow the [manual setup](docs/START-HERE.md#install-or-update). |
-| **Previously built 0.4.0 RC1** | The original local artifact is at `build/releases/0.4.0-rc.1/Borno.app` on the machine where it was built. It was ad-hoc signed for local testing; it is not a public installer. |
-| **GitHub download** | Check [GitHub Releases](https://github.com/TahsinArafat/BornoMac/releases). When this guide was written, there was no published installer. A GitHub source archive does not contain a runnable app. |
-
-Requires an **Apple Silicon Mac**. The build targets macOS **13.0 or newer**, but not all versions and host apps have been tested. There is no Intel build. To install, copy **Borno.app** to `~/Library/Input Methods/`, then add **Borno** in **System Settings → Keyboard → Text Input → Edit**. The optional **Borno Guide.app** can stay outside Input Methods. Building either app does not enable an input source or change your settings.
-
-## Pick a layout
-
-| Layout | Quick example |
-| --- | --- |
-| **Borno Phonetic** | `ami bangla likhi.` → আমি বাংলা লিখি। |
-| **Avro Phonetic (iAvro)** | `ngO` → ঙ্গো |
-| **Khipro Classic** | `baxla` → বাংলা |
-| **National (Jatiya, XKB)** | Physical `fhQVh` → বাংলা |
-| **Probhat (XKB)** | Physical `baLla` → বাংলা |
-| **Latin · macOS pass-through** | Continue with the host’s normal input and shortcuts. |
-
-In a positional sequence, uppercase means **Shift**. [See the exact variants, controls and known differences](LAYOUTS.md). The layouts are not interchangeable with similarly named Windows or other desktop keyboards.
-
-For suggestions, try `bhalo` in Borno Phonetic. **ভাল** stays first; press **Down**, then **Return**, to choose **ভালো**. Space and ordinary Return keep the exact typed spelling. [How suggestions work](SUGGESTIONS.md).
-
-## Troubleshoot or roll back
-
-If Borno does not appear after copying it, save your work, sign out of macOS, sign back in and check the Keyboard settings again. [Apple documents that InputMethodKit discovery may require a new login](https://developer.apple.com/forums/thread/775526). Do not disable Gatekeeper, strip quarantine or grant extra permissions to get an unsigned download running.
-
-The first key after switching can still be delayed or come through as Latin. The guide does not change startup behavior. To compare, switch from the input menu and then with **Ctrl+Space** if configured. [Run the short blank-document test or restore your old copy](docs/START-HERE.md#first-key-delay).
-
-## Build and verify
-
-On an Apple Silicon Mac with Xcode Command Line Tools, Rust 1.85+ and Python 3.10+:
-
-```sh
-make BUILD="$PWD/build/local" verify
-```
-
-- **`make verify`** runs local build checks, Rust/C and AppKit fixtures, and isolated InputMethodKit startup. It does not change the active input source. Live typing in your editor is a separate check.
-- **`make verify-headless`** runs the repository’s CI checks without GUI automation, installing an input method, or uploading binaries.
-- **`make bench-bridge`** measures a warm synthetic Rust–Swift bridge, not latency from selecting the input source to typing the first key.
-
-[Architecture](ARCHITECTURE.md) · [Core and test corpus](CORE.md) · [Troubleshooting and comparison](docs/START-HERE.md)
-
-### Preparing a download
-
-Current development version: **0.4.1**. For a versioned local archive containing both apps,
-run `make release-preflight` from a clean checkout. It builds and tests both apps in a
-fresh directory, removes known local build-path references, verifies the unpacked archive,
-and writes SHA-256 checksums. It does not install anything, use a Developer ID certificate,
-contact Apple, or publish a release.
-
-For an **unsigned local beta**, `make release-package-beta` also creates a
-home-directory-only `.pkg` and a disk image containing it. This requires no
-Apple membership. The package does not enable Borno or modify your preferences,
-and macOS may block downloaded unsigned software. It is not a public installer.
-[Read the distribution checklist](docs/DISTRIBUTION.md).
+[Architecture](ARCHITECTURE.md) · [Core](CORE.md) · [Older 0.4.0 RC1 notes](RELEASE-0.4.0-rc.1.md)
 
 ### Data and code notices
 
-Borno uses Apple’s InputMethodKit for macOS integration and Rust for typing rules. The suggestion worker reads the bundled [CC0 vocabulary](data/bn/NOTICE.md). Borno does not use a global key monitor, cloud suggestions or personal typing history. For the corresponding data and source notices see [Avro/MPL-1.1](crates/borno-core/data/avro/NOTICE.md), [Khipro/MIT](crates/borno-core/data/khipro/NOTICE.md) and [XKB positional layouts](crates/borno-core/data/fixed/PROVENANCE.md).
+Borno uses Apple’s InputMethodKit and a Rust typing engine. Suggestions use a bundled [CC0 Bengali vocabulary](data/bn/NOTICE.md). There is no global key monitor, cloud suggestion service, or personal typing history. See the [Avro/MPL-1.1](crates/borno-core/data/avro/NOTICE.md), [Khipro/MIT](crates/borno-core/data/khipro/NOTICE.md), and [XKB](crates/borno-core/data/fixed/PROVENANCE.md) notices.

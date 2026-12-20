@@ -60,25 +60,77 @@ for (layout, key, layer, answer) in [
         .first(where: { $0.key == key })?.output == answer, "documented pinned XKB mappings")
 }
 
+// Exercise the same controls used by the real companion; no preferences or
+// native input source is touched while doing so.
+let window = BornoGuideWindows.standalone()
+let guide = window.contentView as! BornoGuideView
+check(guide.testPage == .overview, "standalone opens the Overview")
+check(!window.isVisible, "creating a test window does not show it")
+check(window.contentMinSize == BornoGuideView.minimumSize &&
+      window.styleMask.contains(.resizable), "window has a supported compact size")
+guide.testStarter()
+check(guide.testPage == .layouts && guide.testLayout == .borno &&
+      guide.testResult == "আমি বাংলা", "Try a sample uses Borno in the Layouts page")
+guard let word = guide.testTiles.first else { fatalError("phonetic samples") }
+word.performClick(nil)
+check(guide.testResult == "আমি", "an example routes through the native guide action")
+guide.testNavigate(.setup)
+check(guide.testSetupVisible, "the Set Up segment shows the steps")
+guide.testNavigate(.layouts)
+check(guide.testResult == "আমি", "changing pages preserves practice")
+guide.testClear()
+check(guide.testResult == "Your Bangla preview appears here", "Clear resets the practice field")
+guide.testSetup()
+check(guide.testSetupVisible, "standalone CTA also routes to setup")
+guide.showLayout(.probhat)
+check(guide.testPage == .layouts && guide.testLayout == .probhat &&
+      !guide.testPracticeInputVisible && guide.testTiles.count == 47,
+      "the input-menu route opens its current layout without a Roman field for fixed maps")
+guide.testNavigate(.overview)
+guide.testStarter()
+check(guide.testResult == "আমি বাংলা" && guide.testPracticeInputVisible,
+      "the starter remains independent of the preceding layout")
+let menuView = BornoGuideView(layout: .khiproClassic)
+check(menuView.testPage == .layouts && menuView.testResult == "আমি বাংলা",
+      "opening the reference directly starts on the requested layout")
+
+func assertContentFits(_ page: NSView, _ name: String) {
+    for item in page.subviews where !item.isHidden {
+        check(page.bounds.insetBy(dx: -1, dy: -1).contains(item.frame),
+              "\(name) content stays within the supported window")
+        assertContentFits(item, name)
+    }
+}
+
+window.setContentSize(BornoGuideView.minimumSize)
+for page in BornoGuideView.Page.allCases {
+    guide.testNavigate(page)
+    guide.layoutSubtreeIfNeeded()
+    assertContentFits(guide.testVisiblePage, page.title)
+}
+
 let labels = [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)]
 if let path = ProcessInfo.processInfo.environment["BORNO_GUIDE_PREVIEW_DIRECTORY"] {
     let directory = URL(fileURLWithPath: path, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     for (theme, name) in labels {
         let appearance = NSAppearance(named: name)!
-        for (page, layout, level) in [("phonetic", BornoLayout.borno, 0),
-                                      ("national", .national, 0),
-                                      ("modifier", .probhat, 2),
-                                      ("setup", .borno, 0)] {
+        for (page, layout, level, compact) in [
+            ("overview", BornoLayout.borno, 0, false), ("phonetic", .borno, 0, false),
+            ("national", .national, 0, false), ("modifier", .probhat, 2, false),
+            ("setup", .borno, 0, false), ("setup-compact", .borno, 0, true),
+        ] {
             var picture: Data?
             appearance.performAsCurrentDrawingAppearance {
                 let window = BornoGuideWindows.standalone()
                 window.appearance = appearance
                 let view = window.contentView as! BornoGuideView
-                view.testSelect(layout, level: level)
-                if page == "setup" {
+                if compact { window.setContentSize(BornoGuideView.minimumSize) }
+                if page.hasPrefix("setup") {
                     view.testSetup()
                     check(view.testSetupVisible, "setup tab surfaces manual onboarding")
+                } else if page != "overview" {
+                    view.testSelect(layout, level: level)
                 }
                 view.layoutSubtreeIfNeeded()
                 let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -91,4 +143,4 @@ if let path = ProcessInfo.processInfo.environment["BORNO_GUIDE_PREVIEW_DIRECTORY
     }
 }
 
-print("PASS Borno Guide: \(checks) assertions, exact Rust key outputs and all four modifier layers")
+print("PASS Borno Guide: \(checks) assertions, entry actions, compact layout, and exact Rust key outputs")

@@ -1,187 +1,376 @@
 import AppKit
 
-/// The AppKit reference is shared by the normal companion window and the
-/// input menu. The guide only edits its own in-memory practice result.
-final class BornoGuideView: NSView, NSTextFieldDelegate {
-    static let size = NSSize(width: 792, height: 592)
-
-    private var selected: BornoLayout
-    private var level = 0
-    private var page = 0
-    private var fixedPractice = ""
-    private var keys: [String?] = []
-    private var examples: [BornoGuideExample] = []
-    private var explorerItems: [NSView] = []
-    private let backdrop = NSBox()
-    private let brand = NSTextField(labelWithString: "ব")
-    private let heading = NSTextField(labelWithString: "Borno Layout Guide")
-    private let subtitle = NSTextField(labelWithString: "Explore the keys, practice a word, or set up the keyboard.")
-    private let navigation = NSSegmentedControl(labels: ["Layouts", "Set Up"], trackingMode: .selectOne,
-                                                 target: nil, action: nil)
-    private let profileTitle = NSTextField(labelWithString: "View layout")
-    private let profiles = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let source = NSTextField(labelWithString: "")
-    private let explanation = NSTextField(labelWithString: "")
-    private let levels = NSSegmentedControl(labels: BornoGuideData.groups, trackingMode: .selectOne,
-                                           target: nil, action: nil)
-    private let explorer = NSView()
-    private let practiceTitle = NSTextField(labelWithString: "Offline practice")
-    private let practiceNote = NSTextField(labelWithString: "")
-    private let practiceInput = NSTextField()
-    private let result = NSTextField(labelWithString: "")
-    private let clear = NSButton(title: "Clear", target: nil, action: nil)
-    private let setup = NSView()
-
+private final class GuidePage: NSView {
     override var isFlipped: Bool { true }
+}
 
-    init(layout: BornoLayout) {
-        selected = layout
-        super.init(frame: NSRect(origin: .zero, size: Self.size))
-        configure()
-        showLayout()
+private final class GuideCard: NSView {
+    let accent: Bool
+
+    init(accent: Bool = false) {
+        self.accent = accent
+        super.init(frame: .zero)
     }
 
     required init?(coder: NSCoder) { nil }
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                      xRadius: 12, yRadius: 12)
+        (accent ? NSColor.controlAccentColor.withAlphaComponent(0.10) : .controlBackgroundColor).setFill()
+        background.fill()
+        NSColor.separatorColor.withAlphaComponent(0.72).setStroke()
+        background.stroke()
+    }
+}
+
+/// One companion view, reused by the standalone app and the input menu.
+/// Its layout selection and practice text belong only to this window.
+final class BornoGuideView: NSView, NSTextFieldDelegate {
+    enum Page: Int, CaseIterable {
+        case overview, layouts, setup
+
+        var title: String {
+            switch self {
+            case .overview: "Overview"
+            case .layouts: "Layouts"
+            case .setup: "Set Up"
+            }
+        }
+    }
+
+    static let size = NSSize(width: 860, height: 630)
+    static let minimumSize = NSSize(width: 744, height: 584)
+
+    private var selected: BornoLayout
+    private var page: Page
+    private var level = 0
+    private var fixedPractice = ""
+    private var keys: [String?] = []
+    private var examples: [BornoGuideExample] = []
+    private let backdrop = NSBox()
+    private let brandBackground = GuideCard(accent: true)
+    private let brand = NSTextField(labelWithString: "ব")
+    private let heading = BornoGuideView.label("Borno Guide", 26, .semibold)
+    private let subtitle = BornoGuideView.label("Bangla typing on macOS", 13, faint: true)
+    private let navigation = NSSegmentedControl(labels: Page.allCases.map(\.title), trackingMode: .selectOne,
+                                                 target: nil, action: nil)
+    private let divider = NSBox()
+
+    private let overview = GuidePage()
+    private let introduction = GuideCard(accent: true)
+    private let introKicker = BornoGuideView.label("START HERE", 10, .semibold)
+    private let introTitle = BornoGuideView.label("Type Bangla on your Mac", 27, .semibold)
+    private let introBody = BornoGuideView.label(
+        "Try Borno in this window first. You don’t have to enable the keyboard to practice.",
+        14, faint: true, wraps: true)
+    private let sampleButton = NSButton(title: "Try a sample", target: nil, action: nil)
+    private let setupButton = NSButton(title: "Set up Borno", target: nil, action: nil)
+    private let sampleCard = GuideCard()
+    private let sampleTitle = BornoGuideView.label("BORNO PHONETIC", 10, .semibold, faint: true)
+    private let sampleKeys = BornoGuideView.label("ami bangla", 13, .medium)
+    private let sampleResult = BornoGuideView.label("", 24, .semibold)
+    private let layoutCard = GuideCard()
+    private let layoutCardTitle = BornoGuideView.label("Find your layout", 16, .semibold)
+    private let layoutCardBody = BornoGuideView.label(
+        "Spell words with Borno, Avro, or Khipro. Or see the physical key positions for Jatiya and Probhat.",
+        13, faint: true, wraps: true)
+    private let layoutsButton = NSButton(title: "Browse layouts", target: nil, action: nil)
+    private let suggestionCard = GuideCard()
+    private let suggestionCardTitle = BornoGuideView.label("Keep what you type", 16, .semibold)
+    private let suggestionCardBody = BornoGuideView.label(
+        "In the installed keyboard, Space keeps your spelling. To use a suggestion, press Down, then Return.",
+        13, faint: true, wraps: true)
+    private let overviewFooter = BornoGuideView.label(
+        "Practice stays in this window. It does not change your Mac’s input source.",
+        12, faint: true, wraps: true)
+
+    private let layouts = GuidePage()
+    private let profileTitle = BornoGuideView.label("Preview layout", 13, .semibold)
+    private let profiles = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let source = BornoGuideView.label("", 12, .medium, faint: true)
+    private let explanation = BornoGuideView.label("", 12, faint: true)
+    private let levels = NSSegmentedControl(labels: BornoGuideData.groups, trackingMode: .selectOne,
+                                           target: nil, action: nil)
+    private let explorer = NSView()
+    private let practice = GuideCard()
+    private let practiceTitle = BornoGuideView.label("Offline practice", 16, .semibold)
+    private let practiceNote = BornoGuideView.label("", 12, faint: true)
+    private let practiceInput = NSTextField()
+    private let result = BornoGuideView.label("", 23, .medium)
+    private let clear = NSButton(title: "Clear", target: nil, action: nil)
+
+    private let setup = GuidePage()
+    private let setupHeading = BornoGuideView.label("Set up the keyboard", 22, .semibold)
+    private let setupNote = BornoGuideView.label(
+        "This Guide is separate from Borno.app. It does not install, enable, or select an input source.",
+        13, faint: true, wraps: true)
+    private let setupSteps = [
+        ("Install Borno",
+         "Use the beta package or copy only Borno.app to ~/Library/Input Methods/. Keep the Guide outside that folder. If macOS blocks the unsigned beta, leave its protections on."),
+        ("Enable Borno",
+         "In System Settings → Keyboard, find Text Input, choose Edit → + → Bengali → Borno. If it isn’t listed, save your work, sign out and back in, then try again."),
+        ("Select a layout and test",
+         "Choose Borno from the macOS input menu, then reopen it and choose Typing layout. For Borno Phonetic, try ami in a blank TextEdit document.")
+    ].enumerated().map { offset, step in
+        SetupStep(number: offset + 1, title: step.0, description: step.1)
+    }
+    private let maintenance = GuideCard()
+    private let maintenanceTitle = BornoGuideView.label("Uninstall Borno", 15, .semibold)
+    private let maintenanceBody = BornoGuideView.label(
+        "Switch to ABC, then remove Borno under Keyboard → Text Input → Edit. Quit the Guide, then move the installed Borno.app and, if wanted, Borno Guide.app to Trash. Keep your settings and backup. If Borno is still listed, save your work and sign out and back in.",
+        12, faint: true, wraps: true)
+
+    override var isFlipped: Bool { true }
+
+    init(layout: BornoLayout, startAt: Page = .layouts) {
+        selected = layout
+        page = startAt
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        configure()
+        showLayout()
+        showPage(startAt)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private static func label(_ value: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular,
+                              faint: Bool = false, wraps: Bool = false) -> NSTextField {
+        let text = wraps ? NSTextField(wrappingLabelWithString: value) : NSTextField(labelWithString: value)
+        text.font = .systemFont(ofSize: size, weight: weight)
+        text.textColor = faint ? .secondaryLabelColor : .labelColor
+        if !wraps {
+            text.maximumNumberOfLines = 1
+            text.lineBreakMode = .byTruncatingTail
+        }
+        return text
+    }
+
+    private final class SetupStep: NSView {
+        override var isFlipped: Bool { true }
+
+        private let background = GuideCard()
+        private let badge = GuideCard(accent: true)
+        private let number: NSTextField
+        private let title: NSTextField
+        private let detail: NSTextField
+
+        init(number: Int, title: String, description: String) {
+            self.number = BornoGuideView.label(String(number), 12, .semibold)
+            self.title = BornoGuideView.label(title, 15, .semibold)
+            detail = BornoGuideView.label(description, 12, faint: true, wraps: true)
+            super.init(frame: .zero)
+            self.number.alignment = .center
+            self.number.textColor = .controlAccentColor
+            self.number.setAccessibilityLabel("Step \(number)")
+            [background, badge, self.number, self.title, detail].forEach(addSubview)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layout() {
+            super.layout()
+            background.frame = bounds
+            badge.frame = NSRect(x: 15, y: 13, width: 27, height: 27)
+            number.frame = NSRect(x: 15, y: 18, width: 27, height: 17)
+            title.frame = NSRect(x: 54, y: 11, width: bounds.width - 70, height: 23)
+            detail.frame = NSRect(x: 54, y: 37, width: bounds.width - 70, height: 35)
+        }
+    }
 
     private func configure() {
         backdrop.boxType = .custom
         backdrop.borderWidth = 0
         backdrop.fillColor = .windowBackgroundColor
-        addSubview(backdrop)
-
-        brand.font = .systemFont(ofSize: 35, weight: .semibold)
+        divider.boxType = .separator
+        brand.font = .systemFont(ofSize: 31, weight: .semibold)
         brand.alignment = .center
         brand.textColor = .controlAccentColor
-        brand.setAccessibilityLabel("Borno")
-        heading.font = .systemFont(ofSize: 27, weight: .semibold)
-        subtitle.font = .systemFont(ofSize: 12)
-        subtitle.textColor = .secondaryLabelColor
+        brand.setAccessibilityElement(false)
         navigation.target = self
         navigation.action = #selector(selectPage(_:))
         navigation.setAccessibilityLabel("Guide sections")
-        navigation.selectedSegment = 0
+        [backdrop, brandBackground, brand, heading, subtitle, navigation,
+         divider, overview, layouts, setup].forEach(addSubview)
 
-        profileTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        introKicker.textColor = .controlAccentColor
+        sampleKeys.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+        sampleResult.stringValue = BornoGuideData.practice("ami bangla", layout: .borno)
+        sampleResult.setAccessibilityLabel("Sample Bangla output")
+        configure(sampleButton, #selector(tryStarter(_:)), help: "Preview the Borno Phonetic sample without changing your keyboard.")
+        configure(setupButton, #selector(openSetup(_:)), help: "Read the manual setup steps.")
+        configure(layoutsButton, #selector(openLayouts(_:)), help: "Browse the keyboard layouts in this window.")
+        [introduction, layoutCard, suggestionCard, overviewFooter].forEach(overview.addSubview)
+        [introKicker, introTitle, introBody, sampleButton, setupButton, sampleCard].forEach(introduction.addSubview)
+        [sampleTitle, sampleKeys, sampleResult].forEach(sampleCard.addSubview)
+        [layoutCardTitle, layoutCardBody, layoutsButton].forEach(layoutCard.addSubview)
+        [suggestionCardTitle, suggestionCardBody].forEach(suggestionCard.addSubview)
+
         profiles.addItems(withTitles: BornoLayout.allCases.map(\.title))
         profiles.selectItem(at: BornoLayout.allCases.firstIndex(of: selected) ?? 0)
         profiles.target = self
         profiles.action = #selector(selectProfile(_:))
-        profiles.setAccessibilityLabel("Layout to view")
+        profiles.setAccessibilityLabel("Layout to preview")
         profiles.setAccessibilityHelp("Changes this guide and practice only, not the active keyboard.")
-        source.font = .systemFont(ofSize: 12, weight: .medium)
-        source.textColor = .secondaryLabelColor
-        explanation.font = .systemFont(ofSize: 12)
-        explanation.textColor = .secondaryLabelColor
         levels.target = self
         levels.action = #selector(selectLevel(_:))
-
-        practiceTitle.font = .systemFont(ofSize: 16, weight: .semibold)
-        practiceNote.font = .systemFont(ofSize: 12)
-        practiceNote.textColor = .secondaryLabelColor
-        practiceInput.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        practiceInput.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
         practiceInput.placeholderString = "Type Roman keys here"
         practiceInput.delegate = self
         practiceInput.setAccessibilityLabel("Practice input")
         practiceInput.setAccessibilityHelp("Text stays here. Nothing is sent or saved.")
-        result.font = .systemFont(ofSize: 25, weight: .medium)
-        result.maximumNumberOfLines = 1
-        result.lineBreakMode = .byTruncatingTail
         result.setAccessibilityLabel("Practice result")
-        clear.target = self
-        clear.action = #selector(clearPractice(_:))
-        clear.bezelStyle = .rounded
+        configure(clear, #selector(clearPractice(_:)), help: "Clear this window’s practice text.")
+        [profileTitle, profiles, source, explanation, levels, explorer, practice].forEach(layouts.addSubview)
+        [practiceTitle, practiceNote, practiceInput, result, clear].forEach(practice.addSubview)
 
-        explorerItems = [profileTitle, profiles, source, explanation, levels,
-                         explorer, practiceTitle, practiceNote, practiceInput, result, clear]
-        for view in [brand, heading, subtitle, navigation] + explorerItems + [setup] { addSubview(view) }
-        buildSetup()
-        navigation.nextKeyView = profiles
-        profiles.nextKeyView = levels
-        levels.nextKeyView = practiceInput
-        practiceInput.nextKeyView = clear
-        clear.nextKeyView = navigation
+        [setupHeading, setupNote].forEach(setup.addSubview)
+        setupSteps.forEach(setup.addSubview)
+        setup.addSubview(maintenance)
+        [maintenanceTitle, maintenanceBody].forEach(maintenance.addSubview)
+    }
+
+    private func configure(_ button: NSButton, _ action: Selector, help: String) {
+        button.target = self
+        button.action = action
+        button.bezelStyle = .rounded
+        button.setAccessibilityHelp(help)
     }
 
     override func layout() {
         super.layout()
+        let inset: CGFloat = 27
         let w = bounds.width
+        let body = NSRect(x: inset, y: 99, width: w - inset * 2, height: bounds.height - 116)
         backdrop.frame = bounds
-        brand.frame = NSRect(x: 20, y: 14, width: 48, height: 57)
-        heading.frame = NSRect(x: 78, y: 19, width: w - 320, height: 36)
-        subtitle.frame = NSRect(x: 80, y: 61, width: w - 170, height: 19)
-        navigation.frame = NSRect(x: w - 218, y: 27, width: 189, height: 28)
-        profileTitle.frame = NSRect(x: 25, y: 103, width: 89, height: 23)
-        profiles.frame = NSRect(x: 113, y: 99, width: 284, height: 30)
-        source.frame = NSRect(x: 25, y: 143, width: w - 50, height: 20)
-        explanation.frame = NSRect(x: 25, y: 169, width: w - 50, height: 20)
-        levels.frame = NSRect(x: 25, y: 203, width: selected.isFixed ? 449 : 348, height: 26)
-        explorer.frame = NSRect(x: 24, y: selected == .latin ? 199 : 239, width: w - 48, height: 184)
-        practiceTitle.frame = NSRect(x: 25, y: 427, width: w - 50, height: 24)
-        practiceNote.frame = NSRect(x: 25, y: 456, width: w - 77, height: 22)
-        clear.frame = NSRect(x: w - 95, y: 485, width: 67, height: 28)
-        practiceInput.frame = NSRect(x: 25, y: 485, width: w - 136, height: 27)
-        result.frame = NSRect(x: 25, y: selected.isFixed ? 483 : 528,
-                              width: w - (selected.isFixed ? 129 : 51), height: 45)
-        setup.frame = NSRect(x: 25, y: 100, width: w - 50, height: bounds.height - 116)
+        brandBackground.frame = NSRect(x: inset, y: 19, width: 48, height: 48)
+        brand.frame = NSRect(x: inset, y: 22, width: 48, height: 43)
+        heading.frame = NSRect(x: 89, y: 17, width: w - 375, height: 34)
+        subtitle.frame = NSRect(x: 90, y: 53, width: w - 375, height: 19)
+        navigation.frame = NSRect(x: w - inset - 263, y: 26, width: 263, height: 30)
+        divider.frame = NSRect(x: inset, y: 84, width: w - inset * 2, height: 1)
+        overview.frame = body
+        layouts.frame = body
+        setup.frame = body
+        layoutOverview(width: body.width)
+        layoutExplorer(width: body.width)
+        layoutSetup(width: body.width)
+    }
+
+    private func layoutOverview(width: CGFloat) {
+        let sampleWidth = min(246, max(192, width * 0.32))
+        let textWidth = width - sampleWidth - 78
+        introduction.frame = NSRect(x: 0, y: 0, width: width, height: 190)
+        introKicker.frame = NSRect(x: 21, y: 19, width: textWidth, height: 17)
+        introTitle.frame = NSRect(x: 20, y: 44, width: textWidth, height: 34)
+        introBody.frame = NSRect(x: 21, y: 86, width: textWidth, height: 42)
+        sampleButton.frame = NSRect(x: 16, y: 141, width: 126, height: 29)
+        setupButton.frame = NSRect(x: 143, y: 141, width: 119, height: 29)
+        sampleCard.frame = NSRect(x: width - sampleWidth - 21, y: 22, width: sampleWidth, height: 146)
+        sampleTitle.frame = NSRect(x: 15, y: 16, width: sampleWidth - 30, height: 17)
+        sampleKeys.frame = NSRect(x: 15, y: 48, width: sampleWidth - 30, height: 25)
+        sampleResult.frame = NSRect(x: 15, y: 84, width: sampleWidth - 30, height: 37)
+
+        let column = (width - 13) / 2
+        layoutCard.frame = NSRect(x: 0, y: 207, width: column, height: 138)
+        suggestionCard.frame = NSRect(x: column + 13, y: 207, width: column, height: 138)
+        for title in [layoutCardTitle, suggestionCardTitle] {
+            title.frame = NSRect(x: 16, y: 15, width: column - 32, height: 23)
+        }
+        for description in [layoutCardBody, suggestionCardBody] {
+            description.frame = NSRect(x: 16, y: 46, width: column - 32, height: 52)
+        }
+        layoutsButton.frame = NSRect(x: 11, y: 96, width: 132, height: 28)
+        overviewFooter.frame = NSRect(x: 2, y: 361, width: width - 4, height: 38)
+    }
+
+    private func layoutExplorer(width: CGFloat) {
+        profileTitle.frame = NSRect(x: 1, y: 5, width: 114, height: 23)
+        profiles.frame = NSRect(x: 113, y: 0, width: min(305, width - 113), height: 30)
+        source.frame = NSRect(x: 1, y: 43, width: width - 2, height: 20)
+        explanation.frame = NSRect(x: 1, y: 69, width: width - 2, height: 20)
+        levels.frame = NSRect(x: 0, y: 100, width: selected.isFixed ? 449 : 348, height: 26)
+        explorer.frame = NSRect(x: 0, y: selected == .latin ? 101 : 135, width: width, height: 184)
+
+        practice.frame = NSRect(x: 0, y: 326, width: width, height: 137)
+        practiceTitle.frame = NSRect(x: 15, y: 11, width: width - 30, height: 23)
+        practiceNote.frame = NSRect(x: 15, y: 38, width: width - 30, height: 18)
+        clear.frame = NSRect(x: width - 84, y: 64, width: 72, height: 28)
+        practiceInput.frame = NSRect(x: 15, y: 63, width: width - 105, height: 29)
+        result.frame = NSRect(x: 15, y: selected.isFixed ? 70 : 99,
+                              width: width - (selected.isFixed ? 106 : 30), height: 35)
         placeTiles()
+    }
+
+    private func layoutSetup(width: CGFloat) {
+        setupHeading.frame = NSRect(x: 1, y: 0, width: width - 2, height: 30)
+        setupNote.frame = NSRect(x: 1, y: 36, width: width - 2, height: 33)
+        for (i, step) in setupSteps.enumerated() {
+            step.frame = NSRect(x: 0, y: 75 + CGFloat(i) * 86, width: width, height: 78)
+        }
+        maintenance.frame = NSRect(x: 0, y: 341, width: width, height: 101)
+        maintenanceTitle.frame = NSRect(x: 15, y: 14, width: width - 30, height: 22)
+        maintenanceBody.frame = NSRect(x: 15, y: 41, width: width - 30, height: 45)
+    }
+
+    func showPage(_ next: Page) {
+        page = next
+        navigation.selectedSegment = next.rawValue
+        overview.isHidden = next != .overview
+        layouts.isHidden = next != .layouts
+        setup.isHidden = next != .setup
+        updateKeyLoop()
+    }
+
+    func showLayout(_ layout: BornoLayout) {
+        if selected != layout { setLayout(layout) }
+        showPage(.layouts)
+    }
+
+    private func setLayout(_ layout: BornoLayout) {
+        selected = layout
+        profiles.selectItem(at: BornoLayout.allCases.firstIndex(of: layout) ?? 0)
+        level = 0
+        showLayout()
     }
 
     private func showLayout() {
         source.stringValue = BornoGuideData.source(for: selected)
         explanation.stringValue = selected.isFixed
             ? "Physical US-ANSI positions. A dash means macOS handles the key."
-            : (selected == .latin ? "Borno does not change host text in this mode."
-                : "Phonetic sequences depend on their neighbors. Click a sample or type your own.")
+            : (selected == .latin ? "Borno does not change the host’s text in this mode."
+                : "Click an example to try it. The next key can change the letters you see.")
         practiceNote.stringValue = selected.isFixed
-            ? "Click keycaps to try the selected layer. This does not change your keyboard."
-            : "Use ABC to enter Roman keys. This does not test the installed input source."
-        let titles = selected.isFixed ? BornoGuideData.layers : BornoGuideData.groups
-        for (i, title) in titles.enumerated() { levels.setLabel(title, forSegment: i) }
+            ? "Click keycaps in the selected layer. This does not change your keyboard."
+            : "Use ABC to type Roman keys here. The preview does not test the installed keyboard."
+        let names = selected.isFixed ? BornoGuideData.layers : BornoGuideData.groups
+        for (i, title) in names.enumerated() { levels.setLabel(title, forSegment: i) }
         levels.setAccessibilityLabel(selected.isFixed ? "Key modifier layer" : "Phonetic example category")
         levels.selectedSegment = level
+        levels.isHidden = selected == .latin
+        practiceInput.isHidden = selected.isFixed
         fixedPractice = ""
         practiceInput.stringValue = BornoGuideData.initialPractice(for: selected)
         updateResult()
-        visibility()
         rebuildTiles()
     }
 
-    private func visibility() {
-        for view in explorerItems { view.isHidden = page == 1 }
-        levels.isHidden = page == 1 || selected == .latin
-        practiceInput.isHidden = page == 1 || selected.isFixed
-        setup.isHidden = page == 0
-    }
-
-    private func buildSetup() {
-        let card = NSBox(frame: NSRect(x: 0, y: 0, width: Self.size.width - 50, height: 434))
-        card.boxType = .custom
-        card.titlePosition = .noTitle
-        card.borderWidth = 0
-        card.cornerRadius = 12
-        card.fillColor = .controlBackgroundColor
-        let inner = NSView(frame: card.bounds)
-        card.contentView = inner
-        setup.addSubview(card)
-        func line(_ text: String, size: CGFloat, bold: Bool, y: CGFloat, h: CGFloat = 25) {
-            let view = NSTextField(wrappingLabelWithString: text)
-            view.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-            if !bold { view.textColor = .secondaryLabelColor }
-            view.frame = NSRect(x: 20, y: y, width: 680, height: h)
-            inner.addSubview(view)
+    private func updateKeyLoop() {
+        let tail: [NSView]
+        switch page {
+        case .overview: tail = [sampleButton, setupButton, layoutsButton]
+        case .setup: tail = []
+        case .layouts:
+            var controls: [NSView] = [profiles]
+            if !levels.isHidden { controls.append(levels) }
+            controls += explorer.subviews.compactMap { $0 as? NSButton }.filter(\.isEnabled)
+            if !practiceInput.isHidden { controls.append(practiceInput) }
+            controls.append(clear)
+            tail = controls
         }
-        line("Set up the Borno input source", size: 22, bold: true, y: 361, h: 35)
-        line("This guide is a local reference. It doesn’t install or enable input sources.",
-             size: 13, bold: false, y: 330, h: 22)
-        line("1. Copy the keyboard", size: 16, bold: true, y: 284)
-        line("Put Borno.app in your user’s ~/Library/Input Methods/ folder. Updating? Switch to ABC first and move the old copy to a backup folder.",
-             size: 14, bold: false, y: 237, h: 41)
-        line("2. Add Borno in System Settings", size: 16, bold: true, y: 192)
-        line("Go to Keyboard → Text Input → Edit → + → Bengali → Borno. If it isn’t listed, save your work, sign out and back in, then retry.",
-             size: 14, bold: false, y: 145, h: 43)
-        line("3. Select Borno and try a word", size: 16, bold: true, y: 100)
-        line("Use the macOS input menu to select Borno. In a blank TextEdit document, try ami. Reopen the input menu to change typing layout or preferences.",
-             size: 14, bold: false, y: 49, h: 44)
+        let loop: [NSView] = [navigation] + tail
+        for (index, view) in loop.enumerated() { view.nextKeyView = loop[(index + 1) % loop.count] }
     }
 
     private func tile(key: String, output: String, hint: String, size: CGFloat, tag: Int,
@@ -227,6 +416,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
                     hint: "\(value). \(example.hint).", size: 24, tag: i, action: #selector(tryExample(_:))))
             }
         }
+        updateKeyLoop()
         needsLayout = true
     }
 
@@ -234,7 +424,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         let cells = explorer.subviews
         if selected.isFixed {
             let widths = BornoGuideData.ansiRows.map(\.count)
-            let step = min(53.0, explorer.bounds.width / 13.0)
+            let step = min(56, explorer.bounds.width / 13)
             var index = 0
             for (row, count) in widths.enumerated() {
                 let x = (explorer.bounds.width - CGFloat(count) * step) / 2
@@ -254,8 +444,8 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         }
     }
 
-    func controlTextDidBeginEditing(_ obj: Notification) {
-        guard (obj.object as AnyObject?) === practiceInput,
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        guard (notification.object as AnyObject?) === practiceInput,
               let editor = practiceInput.currentEditor() as? NSTextView else { return }
         editor.isContinuousSpellCheckingEnabled = false
         editor.isGrammarCheckingEnabled = false
@@ -265,33 +455,40 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         editor.isAutomaticTextReplacementEnabled = false
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        guard (obj.object as AnyObject?) === practiceInput, !selected.isFixed else { return }
+    func controlTextDidChange(_ notification: Notification) {
+        guard (notification.object as AnyObject?) === practiceInput, !selected.isFixed else { return }
         updateResult()
     }
 
     private func updateResult() {
         let value = selected.isFixed ? fixedPractice
             : BornoGuideData.practice(practiceInput.stringValue, layout: selected)
-        result.stringValue = value.isEmpty ? "Your preview appears here" : value
+        result.stringValue = value.isEmpty ? "Your Bangla preview appears here" : value
         result.textColor = value.isEmpty ? .placeholderTextColor : .labelColor
         result.setAccessibilityValue(value.isEmpty ? "No practice text" : value)
     }
 
     @objc private func selectPage(_ sender: NSSegmentedControl) {
-        page = sender.selectedSegment
-        visibility()
+        if let page = Page(rawValue: sender.selectedSegment) { showPage(page) }
+    }
+
+    @objc private func openSetup(_ sender: Any?) { showPage(.setup) }
+    @objc private func openLayouts(_ sender: Any?) { showPage(.layouts) }
+
+    @objc private func tryStarter(_ sender: Any?) {
+        setLayout(.borno)
+        showPage(.layouts)
+        window?.makeFirstResponder(practiceInput)
     }
 
     @objc private func selectProfile(_ sender: NSPopUpButton) {
         guard BornoLayout.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
-        selected = BornoLayout.allCases[sender.indexOfSelectedItem]
-        level = 0
-        showLayout()
+        let layout = BornoLayout.allCases[sender.indexOfSelectedItem]
+        if layout != selected { setLayout(layout) }
     }
 
     @objc private func selectLevel(_ sender: NSSegmentedControl) {
-        guard (0..<4).contains(sender.selectedSegment) else { return }
+        guard BornoGuideData.layers.indices.contains(sender.selectedSegment) else { return }
         level = sender.selectedSegment
         rebuildTiles()
     }
@@ -317,18 +514,33 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
     #if BORNO_GUIDE_TEST
     var testResult: String { result.stringValue }
+    var testPage: Page { page }
+    var testLayout: BornoLayout { selected }
     var testTiles: [NSButton] { explorer.subviews.compactMap { $0 as? NSButton } }
     var testSetupVisible: Bool { !setup.isHidden }
+    var testPracticeInputVisible: Bool { !practiceInput.isHidden }
+    var testVisiblePage: NSView {
+        switch page {
+        case .overview: overview
+        case .layouts: layouts
+        case .setup: setup
+        }
+    }
     func testSelect(_ layout: BornoLayout, level selectedLevel: Int = 0) {
-        profiles.selectItem(at: BornoLayout.allCases.firstIndex(of: layout)!)
-        selectProfile(profiles)
+        showLayout(layout)
         levels.selectedSegment = selectedLevel
         selectLevel(levels)
         layoutSubtreeIfNeeded()
     }
-    func testSetup() {
-        navigation.selectedSegment = 1
+    func testNavigate(_ next: Page) {
+        navigation.selectedSegment = next.rawValue
         selectPage(navigation)
     }
+    func testSetup() {
+        showPage(.overview)
+        setupButton.performClick(nil)
+    }
+    func testStarter() { sampleButton.performClick(nil) }
+    func testClear() { clear.performClick(nil) }
     #endif
 }

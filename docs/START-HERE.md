@@ -1,31 +1,94 @@
-# Borno: setup and troubleshooting
+# Get started with Borno
 
-## Install or update
+[Install](#install-borno) · [Enable](#enable-borno-and-pick-a-layout) · [Update or roll back](#update-or-roll-back) · [Uninstall](#uninstall-borno)
 
-Use a **local build** from this checkout on Apple Silicon. The current installer status is listed in the [README](../README.md#install-status).
+Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do different things:
 
-1. **Keep your old copy.** If updating, switch to ABC, then move the old **Borno.app** to a backup location outside both Input Methods folders.
-2. **Copy only the input method.** In Finder press **Shift–Command–G**, enter `~/Library/Input Methods/`, and copy in **Borno.app**. Create the folder if needed. Avoid duplicate copies in the user and system Input Methods folders. The optional **Borno Guide.app** can stay in your build folder or Applications; it does not need to be installed as a keyboard.
-3. **Add and select Borno.** Open **System Settings → Keyboard → Text Input → Edit**, click **+**, choose **Bengali → Borno**, and select it from the menu bar input menu. If it is missing, save your work and sign out and back in before trying again; [Apple DTS documents the discovery limitation](https://developer.apple.com/forums/thread/775526).
-4. **Try a blank document.** Choose **Typing layout → Borno Phonetic**, type `ami bangla`, then press Space. You should get **আমি বাংলা**. For the guide build, choose **Layout Guide…** in the input menu, use the shortcut in Preferences, or launch the standalone guide without selecting Borno.
+- **Borno.app** is the keyboard. macOS looks for it in your user’s Input Methods folder.
+- **Borno Guide.app** is a standalone reference. You can open it and practice without adding a keyboard.
 
-**Rollback:** switch to ABC, move the new **Borno.app** out of Input Methods, and copy your backup to the original location. Sign out and back in if macOS still runs the other version. To remove Borno, switch away, remove the input source in Keyboard settings and then remove the copy you installed. Do not bypass Gatekeeper, strip quarantine, or grant Accessibility or Input Monitoring permissions to make Borno work. If a transferred copy is blocked, build locally from source instead.
+## Download or build
+
+On [GitHub Releases](https://github.com/TahsinArafat/BornoMac/releases), look for **0.4.1 beta.1 (build 10)**:
+
+- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED.dmg` contains the beta installer and instructions.
+- `Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED-MANUAL.zip` contains both apps for manual copying.
+
+If those downloads aren’t listed, use a local build from the [README](../README.md#build-locally). Do not use GitHub’s **Source code** ZIP as an installer; it doesn’t contain runnable apps.
+
+Keep `SHA256SUMS` with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
+
+**The beta is unsigned and unnotarized.** The two apps have local ad-hoc signatures. macOS may block a transferred copy. If it does, stop and use a build made locally from source; don’t disable Gatekeeper, remove quarantine, or grant extra permissions. Manual copying is a different installation route, not a way around macOS security.
+
+## Install Borno
+
+**From the manual ZIP or a source build**
+
+1. Open Finder and press **Shift–Command–G**. Enter `~/Library/Input Methods/`. Create the folder in your home Library if it doesn’t exist.
+2. Copy **Borno.app** there. Avoid having a second copy under the system-wide `/Library/Input Methods/` folder. If Borno is already installed, [back it up first](#update-or-roll-back).
+3. Open **Borno Guide.app** from wherever you saved it, or keep it in `~/Applications/`. Don’t copy the Guide into Input Methods.
+
+**From the unsigned beta package**
+
+Open the `.pkg` only if you intend to test this beta. If you have the DMG, it contains that same `.pkg`. The package is designed to put **Borno.app** in `~/Library/Input Methods/` and **Borno Guide.app** in `~/Applications/` for the current user. It doesn’t enable or select Borno or sign you out. Package contents and destination rules were checked; an actual fresh install, upgrade, and rollback were not part of those checks.
+
+## Enable Borno and pick a layout
+
+1. Open **System Settings → Keyboard**. Under **Text Input**, click **Edit**, then **+**. Choose **Bengali → Borno** and add it.
+2. Choose **Borno** from the macOS input menu in the menu bar. If the menu is hidden, open the same **Text Input → Edit** screen and turn on **Show Input menu in menu bar**. See [Apple’s Input menu instructions](https://support.apple.com/guide/mac-help/mchlp1015/mac).
+3. Reopen the menu and choose **Typing layout**. Start with **Borno Phonetic** if you’re not sure. In a blank TextEdit document, type `ami bangla` and press Space. Expect **আমি বাংলা**.
+
+If Borno isn’t listed after copying, save your work and sign out and back in before retrying. [Apple DTS notes that discovery can require a new login](https://developer.apple.com/forums/thread/775526).
+
+## Practice without changing the keyboard
+
+Open **Borno Guide.app**. In **Overview**, choose **Try a sample** to preview **আমি বাংলা** with the Borno engine, or **Browse layouts** to pick another layout. **Set Up** explains installation, activation, and removal.
+
+- For **Borno, Avro, or Khipro**, click a word, vowel, or consonant example. To enter your own Roman keys in the practice field, select **ABC** in macOS first.
+- For **Jatiya and Probhat**, choose **Base**, **Shift**, **Right Option**, or **Shift + Right Option**, then click keys on the map.
+- To open the same reference from the installed keyboard, choose **Layout Guide…** in Borno’s input menu or Preferences. These options do not exist in the older 0.4.0 RC1 build.
+
+The Guide’s layout picker changes only what you see in that window. It does not change the installed layout or test that other apps route your keystrokes to Borno.
+
+## Choose or turn off suggestions
+
+With **Borno Phonetic** selected, type `bhalo` in a regular text field and pause. The first row, **ভাল**, shows what you typed. If **ভালো** is offered, select it with the arrow keys, then press **Return** to apply it. **Space** or Return without a selected alternative keeps your spelling. Alternatives won’t appear for every word or in every field.
+
+In beta.1, type `kanna` (**কান্না**) in Borno Phonetic to try an emoji suggestion. To insert 😢, select it and press **Return**, or click its row. Space or ordinary Return keeps the Bengali word. Turn off **Emoji suggestions** in Borno’s input menu to keep word suggestions only.
+
+To turn all suggestions off, open **Borno Preferences…** from Borno’s input menu and turn off **Show offline suggestions in composing layouts**. This doesn’t affect how the layouts convert keys to text. See [how suggestions work](../SUGGESTIONS.md).
+
+## Update or roll back
+
+1. Select **ABC** or another keyboard before replacing Borno. Quit Borno Guide if it is open.
+2. Move the existing **Borno.app** and, if you plan to replace it, **Borno Guide.app** to a backup folder outside their installed locations. Keep old keyboard copies outside both the user and system Input Methods folders.
+3. Install the new copies using the appropriate steps above. If macOS still runs the old version, save your work and sign out and back in. Test with a blank document before discarding your backup.
+
+To roll back, switch away from Borno, move the new apps out, and restore your backup to the original locations. Sign out and back in if macOS still loads the newer copy.
+
+## Uninstall Borno
+
+1. Switch to **ABC** or another keyboard. In **System Settings → Keyboard → Text Input → Edit**, select **Borno** and click **−** to remove the input source.
+2. Quit **Borno Guide** if it is open.
+3. In Finder, move only your installed **Borno.app** to Trash. It is normally in `~/Library/Input Methods/`. If you no longer need the Guide, move the installed **Borno Guide.app** to Trash too. It is normally in `~/Applications/` if you used the `.pkg`, or wherever you placed it manually. Don’t remove the folders themselves or any other keyboard.
+4. If Borno still appears in the input menu, save your work and sign out and back in.
+
+You don’t need to delete preferences. Leave your backup outside Input Methods if you might want to [restore it](#update-or-roll-back).
 
 ## First-key delay
 
-Switch to Borno and try `ami` right away in a new, blank TextEdit document. Wait a moment and try it again in that same field. Then compare two switches in the same field: choose Borno manually from the macOS input menu, then try Ctrl+Space if it is configured as your input-source shortcut. Confirm Borno is selected each time and type the same synthetic word immediately. Note whether the issue happens only with the shortcut, on first use after login, on ordinary switching, or in one app. For app comparisons, use the [blank browser fixture](../tests/browser/blank-typing.html) or a fresh editor tab. Never reproduce with private text.
+In a blank TextEdit document, switch to Borno and type `ami` immediately. Compare that with typing after a pause. Try the input menu and, if configured, **Ctrl–Space** separately. Note whether the issue is limited to one app, the first use after login, or switching input sources. You can also use the [blank browser fixture](../tests/browser/blank-typing.html). Don’t use private text to reproduce it.
 
-- If only the first key is missed or comes through as Latin, macOS may have routed that key before Borno received it. A delayed callback or host readiness can also be involved. The guide cannot recover a key it did not receive.
-- If **every** key is Latin, check the menu’s selected input source and whether **Latin · macOS pass-through** is active. Use a regular text field, not a password field.
-- If you want to help isolate the issue, use **Borno → Test diagnostics → Start 45-Second Test Diagnostics**, reproduce in a blank document, then select **Stop and View Test Diagnostics…**. The optional in-memory trace shows fixed callback/disposition labels and coarse time buckets, not which keys or text you typed. It stops before processing secure-input events and cannot see events sent elsewhere. Clear it from the diagnostics menu when done.
+- If only the first key is missed or appears as Latin, macOS may have routed it before Borno received it. Host or callback timing can also be involved. The Guide cannot recover a key that Borno never sees.
+- If **every** key is Latin, check that the selected input source is Borno and that **Latin pass-through** isn’t the selected layout. Use a regular text field, not a password field.
+- To investigate a reproducible problem, select **Borno → Test diagnostics → Start 45-Second Test Diagnostics**. Use only a blank document and a synthetic sample; then choose **Stop and View Test Diagnostics…** and clear it when done. The trace stays in memory and records fixed event labels and coarse time buckets, not key values or typed text. It stops on secure input and cannot see keys routed elsewhere.
 
-If reporting an issue, record the Borno and macOS versions, the app where it occurred, whether the same blank test works when warm, and the expected vs. observed text for the synthetic example. Do not attach personal text or a system-wide log.
+When reporting an issue, include Borno and macOS versions, the app name, whether it only happens after switching, and the expected and observed **sample** output. Don’t include private text or a system-wide log.
 
 ## How this compares with Lekho and Bongo
 
-| Project | What its own docs show | What to expect from Borno |
-| --- | --- | --- |
-| [Lekho](https://github.com/ARahim3/Lekho) | Avro-focused native UI for typing modes and candidate appearance; [published installer releases](https://github.com/ARahim3/Lekho/releases). | Six typing options, including its own Borno Phonetic profile. Borno does not automatically correct words or offer the same typography controls. A public signed/notarized installer is not part of Borno’s local test build. |
-| [Bongo](https://github.com/mehedishakeel/Bongo#screenshots) | Welcome/setup screen, searchable visual guide and practice, cross-platform settings, and [versioned macOS downloads](https://github.com/mehedishakeel/Bongo/releases). Bongo calls its National variant **National (Bijoy)** in its release notes. | Borno’s guide build adds standalone onboarding, the input-menu guide, modifier-layer maps, and local practice. It is not a one-click installer. **National (Jatiya, XKB)** is a different positional variant. |
+- [Lekho](https://github.com/ARahim3/Lekho) has an Avro-focused welcome window and published macOS releases.
+- [Bongo](https://github.com/mehedishakeel/Bongo) has its own cross-platform welcome flow, layout map, and release packages.
+- Borno’s companion is a local reference and practice tool. It has its own typing engine and layout variants, keeps your literal spelling unless you choose a suggestion, and does not install or enable Borno for you.
 
-This is a comparison of documented features and distribution, not a speed ranking. Neither native preview nor a warm microbenchmark establishes which keyboard starts faster in your apps.
+This is a feature comparison, not a speed ranking.

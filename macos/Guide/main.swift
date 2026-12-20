@@ -32,13 +32,36 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--smoke-guide"]) {
 } else {
     app.setActivationPolicy(.regular)
     let menu = NSMenu()
-    let title = NSMenuItem()
-    let options = NSMenu(title: "Borno Guide")
-    options.addItem(withTitle: "Quit Borno Guide", action: #selector(NSApplication.terminate(_:)),
-                    keyEquivalent: "q")
-    title.submenu = options
-    menu.addItem(title)
+
+    func addMenu(_ name: String, items: [(String, Selector, String)]) -> NSMenu {
+        let title = NSMenuItem()
+        let submenu = NSMenu(title: name)
+        for (label, action, shortcut) in items {
+            submenu.addItem(withTitle: label, action: action, keyEquivalent: shortcut)
+        }
+        title.submenu = submenu
+        menu.addItem(title)
+        return submenu
+    }
+
+    _ = addMenu("Borno Guide", items: [
+        ("Quit Borno Guide", #selector(NSApplication.terminate(_:)), "q"),
+    ])
+    _ = addMenu("File", items: [
+        ("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+    ])
+    let edit = addMenu("Edit", items: [
+        ("Undo", Selector(("undo:")), "z"),
+        ("Redo", Selector(("redo:")), "z"),
+        ("Cut", #selector(NSText.cut(_:)), "x"),
+        ("Copy", #selector(NSText.copy(_:)), "c"),
+        ("Paste", #selector(NSText.paste(_:)), "v"),
+        ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ])
+    edit.item(at: 1)?.keyEquivalentModifierMask = [.command, .shift]
+    edit.insertItem(.separator(), at: 2)
     app.mainMenu = menu
+
     let delegate = BornoGuideApp()
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }

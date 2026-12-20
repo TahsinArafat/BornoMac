@@ -1,7 +1,7 @@
 use borno_core::{transliterate_with_profile, Profile};
 use std::io::{self, Read, Write};
 
-const HELP: &str = "Usage: borno-core [--layout borno|avro|khipro|national|probhat|latin | --host-keys | --literal] [--] [TEXT ...]\n\
+const HELP: &str = "Usage: borno-core [--layout borno|avro|khipro|national|national-vowels|probhat|latin | --host-keys | --literal] [--] [TEXT ...]\n\
                     Without TEXT, reads UTF-8 from standard input.\n\
                     Default: standalone Borno rules. Use --literal for unchanged text.\n";
 
@@ -32,6 +32,7 @@ fn main() -> io::Result<()> {
                 Some("avro") => Profile::Avro,
                 Some("khipro") => Profile::KhiproClassic,
                 Some("national") => Profile::National,
+                Some("national-vowels") => Profile::NationalVowels,
                 Some("probhat") => Profile::Probhat,
                 Some("latin") => Profile::Latin,
                 _ => {

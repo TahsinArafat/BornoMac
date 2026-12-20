@@ -3,6 +3,27 @@
 
 type Layers = [&'static str; 4];
 const NONE: Layers = [""; 4];
+pub(crate) const HASANTA: &str = "্";
+
+/// The nine ordered g-prefix sequences in the BCC 2006 user guide (§6.1).
+/// Right Option always accesses the direct XKB level, never this prefix.
+pub(crate) fn vowel_shortcut(key: u8, shifted: bool, alt: bool) -> Option<&'static str> {
+    if alt {
+        return None;
+    }
+    match (key, shifted) {
+        (b'h', false) => Some("আ"),
+        (b'd', false) => Some("ই"),
+        (b'd', true) => Some("ঈ"),
+        (b's', false) => Some("উ"),
+        (b's', true) => Some("ঊ"),
+        (b'a', false) => Some("ঋ"),
+        (b'c', false) => Some("এ"),
+        (b'c', true) => Some("ঐ"),
+        (b'x', false) => Some("ও"),
+        _ => None,
+    }
+}
 
 /// Look up the unshifted ASCII identity of a physical US-ANSI key. Layer order
 /// is base, Shift, Right Option, Shift + Right Option. Unsupported levels and

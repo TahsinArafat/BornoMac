@@ -18,6 +18,7 @@ extern "C" {
 #define BORNO_PROFILE_NATIONAL 4u /* XKB Jatiya */
 #define BORNO_PROFILE_PROBHAT 5u /* XKB Probhat */
 #define BORNO_PROFILE_LATIN 6u
+#define BORNO_PROFILE_NATIONAL_VOWELS 7u /* XKB + the opt-in BCC vowel shortcuts */
 
 #define BORNO_OK 0
 #define BORNO_INVALID 1

@@ -101,6 +101,7 @@ unsafe extern "C" fn borno_session_create_profile(
         4 => Profile::National,
         5 => Profile::Probhat,
         6 => Profile::Latin,
+        7 => Profile::NationalVowels,
         _ => return INVALID,
     };
     match catch_unwind(|| {

@@ -116,6 +116,22 @@ static void check_profiles(void) {
     expect_edit(s, event(BORNO_EVENT_PHYSICAL, "r2"), BORNO_EDIT_INSERT, 1, "₹");
     expect_edit(s, event(BORNO_EVENT_PHYSICAL, ".2"), BORNO_EDIT_INSERT, 1, "়");
     borno_session_destroy(s);
+    assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_NATIONAL_VOWELS, &s) == BORNO_OK);
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "g0"), BORNO_EDIT_MARK, 1, "্");
+    assert(borno_session_has_input(s));
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "d1"), BORNO_EDIT_INSERT, 1, "ঈ");
+    assert(!borno_session_has_input(s));
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "g0"), BORNO_EDIT_MARK, 1, "্");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "x1"), BORNO_EDIT_INSERT, 1, "্ৌ");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "g0"), BORNO_EDIT_MARK, 1, "্");
+    expect_edit(s, event(BORNO_EVENT_ENTER, NULL), BORNO_EDIT_INSERT, 0, "্");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "g0"), BORNO_EDIT_MARK, 1, "্");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "b2"), BORNO_EDIT_INSERT, 0, "্");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "g0"), BORNO_EDIT_MARK, 1, "্");
+    expect_edit(s, event(BORNO_EVENT_ESCAPE, NULL), BORNO_EDIT_CLEAR_MARK, 1, "");
+    expect_edit(s, event(BORNO_EVENT_PHYSICAL, "h0"), BORNO_EDIT_INSERT, 1, "া");
+    borno_session_destroy(s);
+
     assert(borno_session_create_profile(BORNO_ABI_VERSION, BORNO_PROFILE_LATIN, &s) == BORNO_OK);
     expect_edit(s, event(BORNO_EVENT_TEXT, "b"), BORNO_EDIT_NONE, 0, "");
     expect_edit(s, event(BORNO_EVENT_PHYSICAL, "f1"), BORNO_EDIT_NONE, 0, "");

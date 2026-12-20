@@ -24,6 +24,8 @@ pub enum Profile {
     KhiproClassic,
     /// XKB National/Jatiya UTF-8 positional layers (not a BDS-2018 certification).
     National,
+    /// The same positional map with BCC 2006 independent-vowel sequences.
+    NationalVowels,
     /// XKB Probhat UTF-8 positional layers.
     Probhat,
     /// Pass through host text and editing keys. No composition.
@@ -32,7 +34,7 @@ pub enum Profile {
 
 impl Profile {
     pub fn is_fixed(self) -> bool {
-        matches!(self, Self::National | Self::Probhat)
+        matches!(self, Self::National | Self::NationalVowels | Self::Probhat)
     }
 
     fn accepts(self, byte: u8) -> bool {
@@ -40,7 +42,7 @@ impl Profile {
             Self::HostKeys | Self::Borno => phonetics::accepts(byte, self),
             Self::Avro => avro::accepts(byte),
             Self::KhiproClassic => khipro::accepts(byte),
-            Self::National | Self::Probhat | Self::Latin => false,
+            Self::National | Self::NationalVowels | Self::Probhat | Self::Latin => false,
         }
     }
 
@@ -52,13 +54,15 @@ impl Profile {
             Self::HostKeys | Self::Borno => phonetics::append(raw, self, output),
             Self::Avro => avro::append(raw, output),
             Self::KhiproClassic => khipro::append(raw, output),
-            Self::National | Self::Probhat | Self::Latin => {}
+            Self::National | Self::NationalVowels | Self::Probhat | Self::Latin => {}
         }
     }
 
     fn fixed_key(self, key: u8, shifted: bool, alt: bool) -> Option<&'static str> {
         match self {
-            Self::National | Self::Probhat => fixed::map(key, shifted, alt, self == Self::Probhat),
+            Self::National | Self::NationalVowels | Self::Probhat => {
+                fixed::map(key, shifted, alt, self == Self::Probhat)
+            }
             _ => None,
         }
     }
@@ -83,6 +87,31 @@ pub fn transliterate_with_profile(text: &str, profile: Profile) -> String {
         return text.to_owned();
     }
     let mut result = String::with_capacity(text.len());
+    if profile == Profile::NationalVowels {
+        // Run exactly the same reducer as interactive typing. The CLI
+        // only represents base/Shift; unsupported text acts as a boundary.
+        let mut session = Session::new(profile);
+        for ch in text.chars() {
+            let edit = if ch.is_ascii() {
+                let (key, shifted) = ansi_from_printable(ch as u8);
+                session.step(Event::PhysicalKey {
+                    key,
+                    shifted,
+                    alt: false,
+                })
+            } else {
+                session.step(Event::Finalize)
+            };
+            if edit.operation == Operation::Insert {
+                result.push_str(&edit.text);
+            }
+            if !edit.consumed {
+                result.push(ch);
+            }
+        }
+        result.push_str(&session.step(Event::Finalize).text);
+        return result;
+    }
     if profile.is_fixed() {
         // Terminal convenience only. The native IME uses PhysicalKey to
         // distinguish the actual ANSI position from the OS character.
@@ -165,6 +194,8 @@ pub struct Edit {
 #[derive(Default)]
 pub struct Session {
     raw: Vec<u8>,
+    // One physical g, valid only in the explicit National vowel profile.
+    national_prefix: bool,
     display: String,
     revision: u64,
     profile: Profile,
@@ -179,9 +210,9 @@ impl Session {
         }
     }
 
-    /// True even for a pending phonetic operator with no visible mark.
+    /// True for an invisible phonetic operator or the opt-in National mark.
     pub fn has_pending_input(&self) -> bool {
-        !self.raw.is_empty()
+        self.national_prefix || !self.raw.is_empty()
     }
 
     /// Read only the active, displayed composition at the exact revision.
@@ -209,6 +240,9 @@ impl Session {
             return self.edit(Operation::None, false, String::new());
         }
         self.script = script;
+        if self.national_prefix {
+            return self.finish_national(Operation::Insert, false, fixed::HASANTA.into());
+        }
         if self.raw.is_empty() {
             self.advance();
             self.edit(Operation::None, false, String::new())
@@ -218,6 +252,9 @@ impl Session {
     }
 
     pub fn step(&mut self, event: Event<'_>) -> Edit {
+        if self.profile == Profile::NationalVowels && self.script == Script::Bangla {
+            return self.national_vowels(event);
+        }
         match event {
             Event::Text(text) if self.script == Script::Bangla => self.text(text),
             Event::PhysicalKey { key, shifted, alt } if self.script == Script::Bangla => {
@@ -243,6 +280,50 @@ impl Session {
             Event::Reset if !self.raw.is_empty() => self.finish(Operation::None, false, ""),
             _ => self.edit(Operation::None, false, String::new()),
         }
+    }
+
+    fn national_vowels(&mut self, event: Event<'_>) -> Edit {
+        if let Event::PhysicalKey { key, shifted, alt } = event {
+            let mapped = self.profile.fixed_key(key, shifted, alt);
+            if self.national_prefix {
+                if let Some(independent) = fixed::vowel_shortcut(key, shifted, alt) {
+                    return self.finish_national(Operation::Insert, true, independent.into());
+                }
+                let mut literal = String::from(fixed::HASANTA);
+                if let Some(next) = mapped {
+                    literal.push_str(next);
+                }
+                // Includes conjuncts (g before a consonant), repeated g,
+                // other modifier layers and unlisted g + Shift+x.
+                return self.finish_national(Operation::Insert, mapped.is_some(), literal);
+            }
+            if key == b'g' && !shifted && !alt {
+                self.national_prefix = true;
+                self.advance();
+                return self.edit(Operation::Mark, true, fixed::HASANTA.into());
+            }
+            if let Some(text) = mapped {
+                self.advance();
+                return self.edit(Operation::Insert, true, text.into());
+            }
+        } else if self.national_prefix {
+            return match event {
+                Event::Backspace | Event::Escape => {
+                    self.finish_national(Operation::ClearMark, true, String::new())
+                }
+                // Reset is only for an abandoned/lost host mark. It does not
+                // claim permission to clear or overwrite that host range.
+                Event::Reset => self.finish_national(Operation::None, false, String::new()),
+                _ => self.finish_national(Operation::Insert, false, fixed::HASANTA.into()),
+            };
+        }
+        self.edit(Operation::None, false, String::new())
+    }
+
+    fn finish_national(&mut self, operation: Operation, consumed: bool, text: String) -> Edit {
+        self.national_prefix = false;
+        self.advance();
+        self.edit(operation, consumed, text)
     }
 
     fn text(&mut self, text: &str) -> Edit {
@@ -336,6 +417,126 @@ mod tests {
             })
             .last()
             .unwrap_or_default()
+    }
+
+    fn national_key(key: u8, shifted: bool, alt: bool) -> Event<'static> {
+        Event::PhysicalKey { key, shifted, alt }
+    }
+
+    #[test]
+    fn national_vowel_shortcuts_match_bcc_and_preserve_plain_xkb() {
+        let rows = [
+            ("h", "া", "আ"),
+            ("d", "ি", "ই"),
+            ("D", "ী", "ঈ"),
+            ("s", "ু", "উ"),
+            ("S", "ূ", "ঊ"),
+            ("a", "ৃ", "ঋ"),
+            ("c", "ে", "এ"),
+            ("C", "ৈ", "ঐ"),
+            ("x", "ো", "ও"),
+        ];
+        for (raw, dependent, vowel) in rows {
+            let bytes = raw.as_bytes()[0];
+            let (key, shifted) = ansi_from_printable(bytes);
+            let mut opt_in = Session::new(Profile::NationalVowels);
+            let edit = opt_in.step(national_key(b'g', false, false));
+            assert_eq!(
+                (edit.operation, edit.consumed, edit.text.as_str()),
+                (Operation::Mark, true, "্")
+            );
+            assert!(opt_in.has_pending_input());
+            assert!(opt_in.suggestion_input(edit.revision).is_none());
+            let edit = opt_in.step(national_key(key, shifted, false));
+            assert_eq!(
+                (edit.operation, edit.consumed, edit.text.as_str()),
+                (Operation::Insert, true, vowel)
+            );
+            assert_eq!(edit.text.chars().count(), 1);
+            assert!(!opt_in.has_pending_input());
+            let pairs = format!("g{raw}");
+            assert_eq!(
+                transliterate_with_profile(&pairs, Profile::NationalVowels),
+                vowel
+            );
+            assert_eq!(
+                transliterate_with_profile(&pairs, Profile::National),
+                format!("্{dependent}")
+            );
+            assert_eq!(opt_in.step(national_key(key, shifted, true)).text, vowel);
+        }
+        for (keys, expected) in [
+            ("gX", "্ৌ"),
+            ("H", "অ"),
+            ("G", "।"),
+            ("jh jd jD", "কা কি কী"),
+            ("jgk", "ক্ত"),
+            ("gg", "্্"),
+            ("g🙂h", "্🙂া"),
+            ("g স্থান", "্ স্থান"),
+            ("g h", "্ া"),
+            ("g\nh", "্\nা"),
+            ("g", "্"),
+            ("g,", "্,"),
+        ] {
+            assert_eq!(
+                transliterate_with_profile(keys, Profile::NationalVowels),
+                expected,
+                "{keys}"
+            );
+        }
+        let mut opt_in = Session::new(Profile::NationalVowels);
+        assert_eq!(opt_in.step(national_key(b'x', true, true)).text, "ঔ");
+        assert_eq!(opt_in.step(national_key(b'g', false, true)).text, "॥");
+        opt_in.step(national_key(b'g', false, false));
+        assert_eq!(opt_in.step(national_key(b'h', false, true)).text, "্আ");
+        for (key, expected) in [(b'-', "্\u{200C}"), (b'=', "্\u{200D}")] {
+            opt_in.step(national_key(b'g', false, false));
+            assert_eq!(opt_in.step(national_key(key, false, true)).text, expected);
+        }
+    }
+
+    #[test]
+    fn national_vowel_prefix_boundaries_do_not_leak_or_consume_host_controls() {
+        let g = national_key(b'g', false, false);
+        let mut session = Session::new(Profile::NationalVowels);
+        for event in [Event::Backspace, Event::Escape] {
+            session.step(g);
+            let edit = session.step(event);
+            assert_eq!(
+                (edit.operation, edit.consumed, edit.text.as_str()),
+                (Operation::ClearMark, true, "")
+            );
+            assert!(!session.has_pending_input());
+            assert!(!session.step(event).consumed);
+        }
+        for event in [
+            Event::Finalize,
+            Event::Enter,
+            Event::Text(" "),
+            national_key(b'b', false, true),
+        ] {
+            session.step(g);
+            let edit = session.step(event);
+            assert_eq!(
+                (edit.operation, edit.consumed, edit.text.as_str()),
+                (Operation::Insert, false, "্")
+            );
+            assert!(!session.has_pending_input());
+            assert!(session.step(event).text.is_empty());
+        }
+        session.step(g);
+        let edit = session.step(Event::Reset);
+        assert_eq!(
+            (edit.operation, edit.consumed, edit.text.as_str()),
+            (Operation::None, false, "")
+        );
+        assert!(!session.has_pending_input());
+        assert_eq!(session.step(national_key(b'h', false, false)).text, "া");
+        session.step(g);
+        assert_eq!(session.set_script(Script::Latin).text, "্");
+        assert!(!session.has_pending_input());
+        assert!(!session.step(g).consumed);
     }
 
     #[test]

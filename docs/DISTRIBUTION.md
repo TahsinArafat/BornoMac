@@ -7,13 +7,38 @@
 3. Verify `shasum -a 256 -c SHA256SUMS` from the artifact directory. The script already checked that the exact two signed arm64 bundles (Borno and Borno Guide), notices, Avro corresponding source, dictionary and manual instructions survive ZIP extraction byte-for-byte. Optional DMG verification checks the local image integrity; it is not an installation test.
 4. Read `ReleaseInfo.json` for the payload file digest manifest and the local status; the ZIP checksum also covers the manifest itself. Its private test log and native preview fixtures are separate from the archive. Do not upload those logs. The build remaps compiler paths, strips linker debug metadata before signing, and rejects known host-workspace path markers in generated binaries and files; that is not a substitute for reviewing the precise download for secrets, personal data, licenses, and expected content.
 
-The local output is ad-hoc signed and not notarized. It is a test archive, not a supportable public download. Do not tell users to disable Gatekeeper or strip quarantine.
+The local apps are ad-hoc signed and not notarized. This is a test archive, not a supportable public download. Do not tell users to disable Gatekeeper or strip quarantine.
+
+### Unsigned local beta package (no Apple membership required)
+
+Run `make release-package-beta` from a clean Apple Silicon checkout (or run
+`python3 tools/release_preflight.py --pkg` to build the ZIP and PKG without the
+disk image). The exact same app bytes go into the ZIP and an unsigned,
+unnotarized package. The optional DMG contains the unsigned package and its
+beta instructions. These artifacts get a separate output directory and do
+not replace an earlier preflight. The ZIP is the manual-copy fallback.
+
+The package enables only [Apple's home-directory installation domain](https://developer.apple.com/library/archive/documentation/DeveloperTools/Reference/DistributionDefinitionRef/Chapters/Distribution_XML_Ref.html).
+It declares macOS 13 or later and Apple Silicon, targeting
+`~/Library/Input Methods/Borno.app` and `~/Applications/Borno Guide.app`. It
+contains no scripts, no preference writes, no global installs, no automatic
+input-source registration/selection, and no forced logout. The components
+declare strict bundle identities, fixed locations and version checking.
+Keep backups before installing an update; those guards are not a substitute
+for rollback testing.
+
+The builder checks both choices with read-only macOS Installer queries, the
+expanded destinations, package and app versions, and exact app bytes and
+signatures. It checks DMG integrity when requested. It never runs an install,
+upgrade or rollback or tests Gatekeeper acceptance. If macOS blocks a copy,
+do not turn off security protections. Local unsigned packaging is not the
+same as [signed and notarized distribution](https://support.apple.com/en-us/102445).
 
 ## 2. Distribution signature (maintainer gate)
 
 Securely provision an authorized **Developer ID Application** identity in the signing environment. Prepare a fresh distribution staging copy, not the immutable local test archive. Sign both apps using that identity, the hardened runtime, and a secure timestamp. Strictly verify signatures after any packaging step. Copy the upstream notices and corresponding-source directory into both bundles before signing. Do not add signing credentials, certificates' private keys, Apple ID access, or a private notary profile to Git or public CI.
 
-A manually copied two-app disk image is the simplest first distribution: users open Borno Guide normally and follow the clearly separate directions for putting the keyboard in `~/Library/Input Methods/`. If a true installer package is added later, use a **Developer ID Installer** signature for the package, and a Developer ID Application signature for its app payloads. Do not have a package auto-enable input sources, edit HIToolbox preferences, kill processes, bypass Gatekeeper, or remove a working rollback copy. [Apple’s packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) explains signing the app and container.
+A manually copied two-app disk image is the simplest first distribution: users open Borno Guide normally and follow the clearly separate directions for putting the keyboard in `~/Library/Input Methods/`. For a public version of the installer package, use a **Developer ID Installer** signature for the package, and a Developer ID Application signature for its app payloads. Do not have a package auto-enable input sources, edit HIToolbox preferences, kill processes, bypass Gatekeeper, or remove a working rollback copy. [Apple’s packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) explains signing the app and container.
 
 ## 3. Notarization and a real installation check (separate approval)
 

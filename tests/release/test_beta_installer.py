@@ -1,0 +1,139 @@
+import sys
+import unittest
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from beta_installer import (
+    BetaInstallerError, COMPONENTS, HOME_DOMAIN, MINIMUM_OS, PRODUCT_ID,
+    distribution, installer_resources, verify_bom, verify_component,
+    verify_distribution, verify_domains_and_choices,
+)
+
+VERSION, BUILD = "0.4.1", "9"
+
+
+def product_fixture():
+    result = distribution(VERSION, BUILD)
+    for node in result.findall("pkg-ref"):
+        node.text = "#" + node.text
+        node.set("installKBytes", "120")
+    for part in COMPONENTS:
+        ref = ET.SubElement(result, "pkg-ref", {"id": part.identifier})
+        ET.SubElement(ET.SubElement(ref, "bundle-version"), "bundle", {
+            "id": part.bundle_id, "path": part.app,
+            "CFBundleShortVersionString": VERSION, "CFBundleVersion": BUILD,
+        })
+    ET.SubElement(result, "product", {"id": PRODUCT_ID, "version": f"{VERSION}.{BUILD}"})
+    return result
+
+
+def component_fixture(part):
+    result = ET.Element("pkg-info", {
+        "identifier": part.identifier, "version": f"{VERSION}.{BUILD}",
+        "install-location": part.location, "minimumSystemVersion": MINIMUM_OS,
+        "postinstall-action": "none", "relocatable": "false",
+    })
+    ET.SubElement(result, "bundle", {
+        "id": part.bundle_id, "path": f"./{part.app}",
+        "CFBundleShortVersionString": VERSION, "CFBundleVersion": BUILD,
+    })
+    for rule in ("payload", "update-bundle", "atomic-update-bundle", "relocate"):
+        ET.SubElement(result, rule)
+    for rule in ("bundle-version", "upgrade-bundle", "strict-identifier"):
+        ET.SubElement(ET.SubElement(result, rule), "bundle", {"id": part.bundle_id})
+    return result
+
+
+def choices_fixture():
+    return [{"childItems": [{
+        "choiceIdentifier": part.choice, "choiceTitle": part.title, "choiceIsSelected": 1,
+        "choiceIsEnabled": True, "childItems": [],
+        "pathsOfActivePackagesInChoice": [f"file://localhost/Borno.pkg#{part.package}"],
+    } for part in COMPONENTS]}]
+
+
+class BetaInstallerTests(unittest.TestCase):
+    def test_home_only_arm64_script_free_product_and_exact_components(self):
+        verify_distribution(product_fixture(), VERSION, BUILD)
+        for part in COMPONENTS:
+            verify_component(component_fixture(part), part, VERSION, BUILD)
+            self.assertFalse(part.plist()["BundleIsRelocatable"])
+            self.assertTrue(part.plist()["BundleHasStrictIdentifier"])
+            self.assertTrue(part.plist()["BundleIsVersionChecked"])
+        self.assertEqual([p.home_path for p in COMPONENTS],
+                         ["~/Library/Input Methods/Borno.app", "~/Applications/Borno Guide.app"])
+
+    def test_reject_global_domain_unapproved_arch_and_installer_javascript(self):
+        for node, key, value in (
+            ("domains", "enable_localSystem", "true"),
+            ("domains", "enable_anywhere", "true"),
+            ("options", "hostArchitectures", "arm64,x86_64"),
+            ("options", "allow-external-scripts", "true"),
+            ("volume-check/allowed-os-versions/os-version", "min", "12.0"),
+        ):
+            with self.subTest(key=key):
+                item = product_fixture()
+                item.find(node).set(key, value)
+                with self.assertRaises(BetaInstallerError):
+                    verify_distribution(item, VERSION, BUILD)
+        item = product_fixture()
+        ET.SubElement(item, "script", {})
+        with self.assertRaises(BetaInstallerError):
+            verify_distribution(item, VERSION, BUILD)
+
+    def test_reject_component_version_redirection_script_restart_or_relocation(self):
+        for key, value in (
+            ("install-location", "/Applications"),
+            ("version", "0.4.1.10"),
+            ("postinstall-action", "restart"),
+            ("relocatable", "true"),
+        ):
+            with self.subTest(key=key):
+                part = COMPONENTS[0]
+                info = component_fixture(part)
+                info.set(key, value)
+                with self.assertRaises(BetaInstallerError):
+                    verify_component(info, part, VERSION, BUILD)
+        for rule in ("scripts", "strict-identifier", "bundle-version"):
+            info = component_fixture(COMPONENTS[0])
+            if rule == "scripts":
+                ET.SubElement(info, rule, {})
+            else:
+                info.remove(info.find(rule))
+            with self.assertRaises(BetaInstallerError):
+                verify_component(info, COMPONENTS[0], VERSION, BUILD)
+
+    def test_installer_reports_home_domain_and_two_selected_apps(self):
+        verify_domains_and_choices([{"Domain": HOME_DOMAIN}], choices_fixture())
+        with self.assertRaises(BetaInstallerError):
+            verify_domains_and_choices([{"Domain": HOME_DOMAIN}, {"Domain": "LocalSystem"}],
+                                       choices_fixture())
+        for key, wrong in (("choiceIsSelected", 0), ("choiceIsEnabled", False),
+                           ("pathsOfActivePackagesInChoice", ["file://localhost/Borno.pkg#Wrong.pkg"])):
+            items = choices_fixture()
+            items[0]["childItems"][1][key] = wrong
+            with self.assertRaises(BetaInstallerError):
+                verify_domains_and_choices([{"Domain": HOME_DOMAIN}], items)
+
+    def test_only_exact_bom_inventory_and_its_known_appledouble_companions(self):
+        paths = {"A.app", "A.app/Contents", "A.app/Contents/Info.plist"}
+        expected = [".", *sorted(f"./{path}" for path in paths)]
+        verify_bom(expected, paths)
+        verify_bom(expected + ["./._A.app", "./A.app/Contents/._Info.plist"], paths)
+        for extra in ("./A.app/Contents/script", "./._users", "./A.app/../unexpected", "./A.app"):
+            with self.assertRaises(BetaInstallerError):
+                verify_bom([*expected, extra], paths)
+        with self.assertRaises(BetaInstallerError):
+            verify_bom(expected[:-1], paths)
+
+    def test_installer_welcome_discloses_unsigned_status_no_forced_setting(self):
+        ui = installer_resources(VERSION, BUILD)
+        self.assertIn("Unsigned, unnotarized local beta", ui["Welcome.html"])
+        self.assertIn("~/Library/Input Methods/", ui["Welcome.html"])
+        self.assertIn("~/Applications/", ui["Conclusion.html"])
+        self.assertIn("does not sign you out", ui["Conclusion.html"])
+
+
+if __name__ == "__main__":
+    unittest.main()

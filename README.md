@@ -68,7 +68,13 @@ Current development version: **0.4.1**. For a versioned local archive containing
 run `make release-preflight` from a clean checkout. It builds and tests both apps in a
 fresh directory, removes known local build-path references, verifies the unpacked archive,
 and writes SHA-256 checksums. It does not install anything, use a Developer ID certificate,
-contact Apple, or publish a release. [Read the distribution checklist](docs/DISTRIBUTION.md).
+contact Apple, or publish a release.
+
+For an **unsigned local beta**, `make release-package-beta` also creates a
+home-directory-only `.pkg` and a disk image containing it. This requires no
+Apple membership. The package does not enable Borno or modify your preferences,
+and macOS may block downloaded unsigned software. It is not a public installer.
+[Read the distribution checklist](docs/DISTRIBUTION.md).
 
 ### Data and code notices
 

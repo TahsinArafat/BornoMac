@@ -17,6 +17,8 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
+from beta_installer import BetaInstallerError, COMPONENTS, HOME_DOMAIN, build_beta
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTDIR = ROOT / "build" / "release-preflight"
 BUNDLES = {
@@ -206,7 +208,41 @@ Test with a synthetic word in a blank document before replacing a stable copy.
 """
 
 
-def build_preflight(*, allow_dirty: bool, dmg: bool):
+def installer_note(version: str, build: str) -> str:
+    return f"""Borno {version} (build {build}): unsigned local beta
+
+For local testing. This .pkg is unsigned, and neither it nor its apps
+are notarized. The apps have local ad-hoc signatures. A downloaded copy
+can be blocked by macOS. Do not disable Gatekeeper or strip quarantine.
+This test does not replace a signed public release.
+
+- For Apple Silicon on macOS 13 or later. The only declared install domain
+  is the current user's home directory (not a volume root or a system-wide install).
+- The keyboard belongs in ~/Library/Input Methods/Borno.app. The Guide
+  belongs in ~/Applications/Borno Guide.app. The installer does not run
+  scripts, enable a keyboard, edit preferences, or sign you out.
+- Before any update, switch away from Borno and save the previous apps
+  outside these folders. To roll back, switch away from Borno again, move
+  the beta apps out, and restore your previous copies.
+- Open the Guide through Finder's Go to Folder. Add Borno yourself under
+  System Settings → Keyboard → Text Input → Edit → + → Bengali. If it is
+  not listed, save your work and sign out and back in before retrying.
+- The sibling ZIP keeps the original manual-copy route; it is also a
+  local test and is not a way around macOS security warnings.
+
+Package structure, the two installer choices, and unpacked app bytes are
+verified. An actual fresh install, upgrade, and rollback were not run.
+"""
+
+
+def make_disk_image(source: Path, image: Path, volume: str, needles: tuple[bytes, ...]):
+    run("hdiutil", "create", "-srcfolder", source, "-volname", volume, "-format", "UDZO", image)
+    run("hdiutil", "verify", image)
+    if any(needle in image.read_bytes() for needle in needles):
+        raise PreflightError("machine-specific path in raw disk-image metadata")
+
+
+def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False):
     if output("uname", "-m") != "arm64":
         raise PreflightError("build on an Apple Silicon Mac")
     version, build_number = route_version()
@@ -215,7 +251,8 @@ def build_preflight(*, allow_dirty: bool, dmg: bool):
     if dirty and not allow_dirty:
         raise PreflightError("commit the source first or use the explicitly local --allow-dirty check")
     suffix = "working" if dirty else revision[:12]
-    name = f"Borno-{version}-build{build_number}-arm64-{suffix}-LOCAL"
+    base_name = f"Borno-{version}-build{build_number}-arm64-{suffix}-LOCAL"
+    name = base_name + ("-PKG" if pkg else "")
     OUTDIR.mkdir(parents=True, exist_ok=True)
     current = OUTDIR / name
     if current.exists() or current.is_symlink():
@@ -255,6 +292,15 @@ def build_preflight(*, allow_dirty: bool, dmg: bool):
             "signing": "ad-hoc", "notarized": False, "publishable": False,
             "files_sha256": manifest,
         }
+        if pkg:
+            release_info["beta_installation"] = {
+                "package_signing": "unsigned",
+                "notarized": False,
+                "installer_domain": HOME_DOMAIN,
+                "destinations": [part.home_path for part in COMPONENTS],
+                "installer_queries": "verified",
+                "installation_test_performed": False,
+            }
         (payload / "ReleaseInfo.json").write_text(json.dumps(release_info, indent=2) + "\n")
         manifest = inventory(payload, needles)
         archive = result / (name + ".zip")
@@ -267,14 +313,36 @@ def build_preflight(*, allow_dirty: bool, dmg: bool):
             raise PreflightError("extracted bytes differ from the staged payload")
         verify_apps(extract / name, (version, build_number))
         checksums = [f"{sha256(archive)}  {archive.name}"]
-        if dmg:
+        if pkg:
+            beta_name = base_name + "-UNSIGNED-BETA"
+            installer = result / (beta_name + ".pkg")
+            print("Building and reading the unsigned home-only beta package; not installing…", flush=True)
+            package_work = scratch / "package"
+            recovered = build_beta(installer, extract / name, package_work, version, build_number)
+            exact_apps = {key: digest for key, digest in manifest.items()
+                          if PurePosixPath(key).parts[0] in BUNDLES}
+            if inventory(recovered, needles) != exact_apps:
+                raise PreflightError("package app bytes differ from the verified ZIP")
+            verify_apps(recovered, (version, build_number))
+            inventory(package_work / "expanded", needles)
+            if any(needle in installer.read_bytes() for needle in needles):
+                raise PreflightError("machine-specific path in raw package metadata")
+            (result / "START-HERE-BETA.txt").write_text(installer_note(version, build_number), encoding="utf-8")
+            checksums.append(f"{sha256(installer)}  {installer.name}")
+            if dmg:
+                image_contents = scratch / "beta-image"
+                image_contents.mkdir()
+                for path in (installer, result / "START-HERE-BETA.txt"):
+                    shutil.copyfile(path, image_contents / path.name)
+                if sha256(image_contents / installer.name) != sha256(installer):
+                    raise PreflightError("disk-image stage does not match the verified package")
+                inventory(image_contents, needles)
+                image = result / (beta_name + ".dmg")
+                make_disk_image(image_contents, image, f"Borno {version} Local Beta", needles)
+                checksums.append(f"{sha256(image)}  {image.name}")
+        elif dmg:
             image = result / (name + ".dmg")
-            run("hdiutil", "create", "-srcfolder", extract / name, "-volname",
-                f"Borno {version} Local", "-format", "UDZO", image)
-            run("hdiutil", "verify", image)
-            image_bytes = image.read_bytes()
-            if any(needle in image_bytes for needle in needles):
-                raise PreflightError("machine-specific path in raw disk-image metadata")
+            make_disk_image(extract / name, image, f"Borno {version} Local", needles)
             checksums.append(f"{sha256(image)}  {image.name}")
         shutil.copy2(payload / "ReleaseInfo.json", result)
         (result / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
@@ -282,17 +350,23 @@ def build_preflight(*, allow_dirty: bool, dmg: bool):
         result.rename(current)
         print("PASS: exact ZIP round trip, bundle identities, strict local signatures, "
               "upstream notice and corpus checks, and no known machine paths.")
+        if pkg:
+            print("PASS: unsigned PKG, home-only choice evaluation, script-free components, "
+                  "and exact signed app payloads; installation not run.")
         print(current.relative_to(ROOT))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-dirty", action="store_true", help="marked uncommitted local QA only")
-    parser.add_argument("--dmg", action="store_true", help="also create and checksum-verify a local disk image")
+    parser.add_argument("--pkg", action="store_true", help="also build an unsigned, home-only beta package")
+    parser.add_argument("--dmg", action="store_true",
+                        help="also build and verify a disk image, wrapping the PKG when selected")
     args = parser.parse_args()
     try:
-        build_preflight(allow_dirty=args.allow_dirty, dmg=args.dmg)
-    except PreflightError as error:
+        build_preflight(allow_dirty=args.allow_dirty, dmg=args.dmg, pkg=args.pkg)
+    except (PreflightError, BetaInstallerError, subprocess.CalledProcessError,
+            subprocess.TimeoutExpired, OSError, ValueError) as error:
         print(f"Borno preflight: {error}", file=sys.stderr)
         return 1
     return 0

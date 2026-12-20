@@ -2,9 +2,9 @@
 
 **Bangla typing on Apple Silicon Macs.** Write with Borno, Avro, or Khipro phonetics, or use the National and Probhat key maps. Borno works offline and keeps your spelling unless you choose a suggestion.
 
-[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.1/Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.1/Borno-0.4.1-beta.1-build10-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.1)
+[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/Borno-0.4.1-beta.2-build11-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
 
-**0.4.1 beta 1 (build 10)** · **macOS 13 or later** · **Apple Silicon only**
+**0.4.1 beta 2 (build 11)** · **macOS 13 or later** · **Apple Silicon only**
 
 [Install](#install-borno) · [Practice in the Guide](#try-it-in-60-seconds) · [Typing layouts](#select-a-layout-and-type) · [Uninstall](#uninstall-borno)
 
@@ -23,21 +23,23 @@
 2. **Enable the input source.** Go to **System Settings → Keyboard → Text Input → Edit → + → Bengali**, then add **Borno**. If it is not listed, save your work, sign out and back in, and try again.
 3. **Select Borno** in the macOS input menu. Open a blank document and try `ami bangla` in **Borno Phonetic**. Press Space to commit **আমি বাংলা**.
 
-[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.1/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
+[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.1-beta.2/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
 
 GitHub’s **Source code** ZIP does not contain runnable apps. Intel Macs are not supported by this build.
 
 ## Try it in 60 seconds
 
-In Finder, press **Shift–Command–G**, enter `~/Applications`, and open **Borno Guide.app**. If you used the manual ZIP and saved the Guide elsewhere, open it there. You can also select Borno in the macOS input menu, reopen the same menu and choose **Layout Guide…**.
+In Finder, press **Shift–Command–G**, enter `~/Applications`, and open **Borno Guide.app**. If you used the manual ZIP and saved the Guide elsewhere, open it there. [Find Borno Guide](docs/START-HERE.md#find-borno-guide). You can also select Borno in the macOS input menu, reopen the same menu and choose **Layout Guide…**.
 
-Choose **Try a sample**, or choose **Layouts** to see a different key map. For phonetics, click an example, or switch to **ABC** before typing Roman keys in the practice field. In beta 1, the fixed-layout preview lets you click keycaps and change the visible modifier layer. Nothing you do in the Guide switches the keyboard in another app. [More on practicing](docs/START-HERE.md#practice-without-changing-the-keyboard) · [Build the Guide from source](#build-locally)
+Choose **Try a sample**, or choose **Layouts** to see a different key map. For phonetics, click an example, or switch to **ABC** before typing Roman keys in the practice field. Nothing you do in the Guide switches the keyboard in another app. [More on practicing](docs/START-HERE.md#practice-without-changing-the-keyboard) · [Build the Guide from source](#build-locally)
 
-### Development preview: fixed-layout practice
+### Practice National and Probhat
 
-**Local build 11. Not in the beta 1 downloads above.** In development, National and Probhat also accept physical keystrokes in the Guide’s own practice field. This National example uses `f h Shift–Q Shift–V h` to type **বাংলা**. It does not test typing in another app.
+In **beta 2**, click in the Guide’s practice field and type with the physical keyboard, or click the on-screen keycaps. Hold **Shift** or **Right Option** while typing; the modifier tabs change the on-screen keys. Try `f h Shift–Q Shift–V h` in National or `b a Shift–L l a` in Probhat to type **বাংলা**.
 
 <img src="docs/media/borno-fixed-practice-development.png" alt="Borno Guide build 11 shows the National Jatiya key map and the word বাংলা typed into its local practice field." width="860">
+
+*National practice in beta 2 (build 11), captured in the Guide’s own editor. This is not a test of typing in another app.*
 
 ## Select a layout and type
 

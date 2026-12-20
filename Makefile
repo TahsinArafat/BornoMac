@@ -24,7 +24,7 @@ SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
 SHARED := macos/InputMethod/BornoLayout.swift macos/InputMethod/BornoBridge.swift
 GUIDE := macos/Guide/BornoGuideData.swift macos/Guide/BornoGuideView.swift macos/Guide/BornoGuideWindows.swift
-CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
+CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoEmoji.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
 .PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-package-beta release-preflight-test

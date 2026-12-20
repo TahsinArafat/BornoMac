@@ -163,6 +163,12 @@ final class BornoInputController: IMKInputController {
         menu.addItem(grouping)
         item("Borno Preferences…", action: #selector(openPreferences(_:)))
         item("Layout Guide…", action: #selector(openLayoutGuide(_:)))
+        let emoji = NSMenuItem(title: "Emoji suggestions", action: #selector(toggleEmojiSuggestions(_:)),
+                               keyEquivalent: "")
+        emoji.target = self
+        emoji.isEnabled = preferences.snapshot.suggestions
+        emoji.state = preferences.snapshot.emojiSuggestions ? .on : .off
+        menu.addItem(emoji)
         menu.addItem(.separator())
         let diagnostics = NSMenu(title: "Test diagnostics")
         diagnostics.autoenablesItems = false
@@ -202,6 +208,11 @@ final class BornoInputController: IMKInputController {
         if Thread.isMainThread {
             BornoGuideWindows.fromInputMenu(layout: preferences.snapshot.layout)
         }
+    }
+
+    @objc private func toggleEmojiSuggestions(_ sender: Any?) {
+        guard Thread.isMainThread, preferences.snapshot.suggestions else { return }
+        preferences.setEmojiSuggestions(!preferences.snapshot.emojiSuggestions)
     }
 
     // IMK can pass a command dictionary here. Do not inspect it.
@@ -430,7 +441,19 @@ final class BornoInputController: IMKInputController {
               candidateSession == stamp.session, epoch == stamp.activation, let bridge,
               let draft, draft.revision == stamp.composition, Self.canPreview(draft.text)
         else { return nil }
-        return BornoCandidateInput(bridge: bridge, literal: draft.text)
+        return BornoCandidateInput(bridge: bridge, literal: draft.text, emojiEnabled: settings.emojiSuggestions)
+    }
+
+    /// A panel button has no IMK event sender. Reconfirm the exact bound
+    /// client and require a valid, live owned mark, or write nothing.
+    func commitClickedCandidate(_ choice: BornoCandidateChoice) -> Bool {
+        guard Thread.isMainThread, candidateSource(for: choice.stamp) != nil,
+              let host = host(from: clientObject), frameworkBoundClient() === host.object,
+              isOwner(host.object, epoch: choice.stamp.activation) else { return false }
+        let applied = transact(.enter, client: host.client, object: host.object,
+                               candidate: choice, requireCandidate: true)
+        if applied { candidates.dismiss(for: self) }
+        return applied
     }
 
     private static func canPreview(_ text: String) -> Bool {
@@ -568,7 +591,8 @@ final class BornoInputController: IMKInputController {
     }
 
     private func transact(_ key: BornoKey, client: any IMKTextInput, object: AnyObject,
-                          securedAtEntry: Bool = false, candidate: BornoCandidateChoice? = nil) -> Bool {
+                          securedAtEntry: Bool = false, candidate: BornoCandidateChoice? = nil,
+                          requireCandidate: Bool = false) -> Bool {
         guard !inHostTransaction, let bridge, isOwner(object, epoch: epoch) else { return false }
         guard securedAtEntry || !secureInput() else {
             invalidateComposition()
@@ -617,6 +641,27 @@ final class BornoInputController: IMKInputController {
             trace.stop(.captureStoppedSecure)
             invalidateComposition()
             return false
+        }
+        if requireCandidate {
+            // The platform read can itself switch focus. For a click, no
+            // delivered IMK event establishes the target, so confirm again
+            // after the range reads, before touching even the reducer.
+            guard frameworkBoundClient() === object, isOwner(object, epoch: expectedEpoch),
+                  !secureInput() else { return false }
+        }
+        let explicitChoice: String?
+        if let candidate, candidate.stamp.session == candidateSession,
+           candidate.stamp.activation == expectedEpoch,
+           candidate.stamp.composition == before?.revision,
+           preferences.snapshot.suggestions, candidate.stamp.settings == preferences.snapshot.generation,
+           case .enter = key,
+           case .range(let owned) = reported,
+           selection != nil || rawSelection.location == NSNotFound,
+           Self.candidateSelection(selection, equalsOrWithin: owned) {
+            explicitChoice = candidate.text
+        } else {
+            guard !requireCandidate else { return false }
+            explicitChoice = nil
         }
         guard let edit = bridge.step(key) else {
             trace.record(.reducerFailure)
@@ -673,15 +718,8 @@ final class BornoInputController: IMKInputController {
             guard !edit.text.isEmpty else { invalidateComposition(); return false }
             // Reset before invoking the client in case it asks for another commit.
             let finalText: String
-            if let candidate, candidate.stamp.session == candidateSession,
-               candidate.stamp.activation == expectedEpoch,
-               candidate.stamp.composition == before?.revision,
-               preferences.snapshot.suggestions, candidate.stamp.settings == preferences.snapshot.generation,
-               case .enter = key,
-               case .range(let owned) = reported,
-               selection != nil || rawSelection.location == NSNotFound,
-               Self.candidateSelection(selection, equalsOrWithin: owned) {
-                finalText = candidate.text
+            if let explicitChoice {
+                finalText = explicitChoice
                 trace.record(.alternateCommit)
             } else {
                 finalText = edit.text

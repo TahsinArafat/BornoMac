@@ -4,6 +4,27 @@ import BornoFFI
 struct BornoCandidateInput {
     let bridge: BornoBridge
     let literal: String
+    let emojiEnabled: Bool
+}
+
+struct BornoCandidateRow: Equatable {
+    enum Kind: Equatable {
+        case typed, word, emoji(String)
+    }
+
+    let text: String
+    let kind: Kind
+
+    static func typed(_ text: String) -> Self { Self(text: text, kind: .typed) }
+    static func word(_ text: String) -> Self { Self(text: text, kind: .word) }
+
+    var spoken: String {
+        switch kind {
+        case .typed: "Typed: \(text)"
+        case .word: text
+        case .emoji(let title): "Emoji: \(title), \(text)"
+        }
+    }
 }
 
 struct BornoCandidateGeometry {
@@ -29,12 +50,13 @@ final class BornoCandidateService: NSObject {
     private var stamp: BornoCandidateStamp?
     private var request: Timer?
     private var sessionCounter: UInt64 = 0
-    private var words: [String] = []
+    private var rows: [BornoCandidateRow] = []
     private var highlight = 0
     private var caret: NSRect?
+    private var needsPanelPaint = false
     private var panel: BornoCandidateWindow?
     private enum Phase {
-        case preview(Int), submit(Int), receive(Int), promote([String], Int)
+        case preview(Int), submit(Int), receive(Int), promote([BornoCandidateRow], Int)
     }
     private var phase = Phase.preview(0)
     // A paused first word can still get its rankings after a cold index load.
@@ -83,7 +105,7 @@ final class BornoCandidateService: NSObject {
         cancelRanking()
         stamp = nil
         highlight = 0
-        if words.count > 1 { words.removeSubrange(1...) }
+        if rows.count > 1 { rows.removeSubrange(1...) }
     }
 
     func endEdit(for controller: BornoInputController) {
@@ -93,11 +115,19 @@ final class BornoCandidateService: NSObject {
     func schedule(for controller: BornoInputController, snapshot: BornoCandidateStamp,
                   literal: String, sameDraftAnchor: Bool) {
         guard snapshot.session != 0 else { return }
-        let previousCaret = sameDraftAnchor && owner === controller && !words.isEmpty ? caret : nil
+        let previousCaret = sameDraftAnchor && owner === controller && !rows.isEmpty ? caret : nil
         if previousCaret == nil { clear() }
         owner = controller
         stamp = snapshot
-        if let previousCaret, !show([literal], at: previousCaret) { hideVisible() }
+        if let previousCaret {
+            // Revoke old buttons and update the existing literal label
+            // without allocating a view or doing positioning in a key callback.
+            rows = [.typed(literal)]
+            caret = previousCaret
+            highlight = 0
+            needsPanelPaint = true
+            panel?.stageLiteral(literal)
+        }
         trace.record(.candidateScheduled)
         arm(.preview(0), after: 0.004)
     }
@@ -114,7 +144,7 @@ final class BornoCandidateService: NSObject {
 
     /// Keyboard candidate handling applies only when there are real choices.
     func current(for controller: BornoInputController) -> BornoCandidateStamp? {
-        guard owner === controller, words.count > 1 else { return nil }
+        guard owner === controller, rows.count > 1 else { return nil }
         return stamp
     }
 
@@ -122,12 +152,11 @@ final class BornoCandidateService: NSObject {
         guard current(for: controller) != nil else { return false }
         guard delta > 0 || highlight > 0 else { return false }
         let oldHighlight = highlight
-        highlight = max(0, min(highlight + delta, words.count - 1))
+        highlight = max(0, min(highlight + delta, rows.count - 1))
         caret = rect
         guard paint() else { clear(); return false }
         if oldHighlight != highlight, let element = panel?.contentView {
-            let rowType = highlight == 0 ? "Typed, " : ""
-            let announcement = "\(rowType)\(highlight + 1) of \(words.count): \(words[highlight])"
+            let announcement = "\(highlight + 1) of \(rows.count): \(rows[highlight].spoken)"
             NSAccessibility.post(element: element, notification: .announcementRequested,
                                  userInfo: [.announcement: announcement,
                                             .priority: NSAccessibilityPriorityLevel.medium.rawValue])
@@ -137,7 +166,7 @@ final class BornoCandidateService: NSObject {
 
     func selected(for controller: BornoInputController) -> BornoCandidateChoice? {
         guard let stamp = current(for: controller), highlight > 0 else { return nil }
-        return BornoCandidateChoice(stamp: stamp, text: words[highlight])
+        return BornoCandidateChoice(stamp: stamp, text: rows[highlight].text)
     }
 
     private func prepareWorker() -> OpaquePointer? {
@@ -180,9 +209,10 @@ final class BornoCandidateService: NSObject {
     }
 
     private func hideVisible() {
-        if !words.isEmpty { trace.record(.candidateHidden) }
-        words = []
+        if !rows.isEmpty { trace.record(.candidateHidden) }
+        rows = []
         caret = nil
+        needsPanelPaint = false
         highlight = 0
         panel?.orderOut(nil)
         panel?.contentView = nil
@@ -216,8 +246,13 @@ final class BornoCandidateService: NSObject {
                 else { trace.record(.candidateUnpositioned); clear() }
                 return
             }
-            if words.isEmpty || caret != geometry.rect {
-                guard show([input.literal], at: geometry.rect) else { clear(); return }
+            let literal = BornoCandidateRow.typed(input.literal)
+            let emoji = geometry.alternatesAllowed && input.emojiEnabled
+                ? BornoEmoji.suggestion(for: input.literal) : nil
+            let preview: [BornoCandidateRow] = if let emoji { [literal, emoji] } else { [literal] }
+            if needsPanelPaint || rows != preview || caret != geometry.rect {
+                guard show(preview, at: geometry.rect, keepingSelection: true)
+                    || show([literal], at: geometry.rect) else { clear(); return }
             }
             if geometry.alternatesAllowed { arm(.submit(3), after: 0.001) }
             else if Self.caretRetry.indices.contains(step) {
@@ -257,13 +292,18 @@ final class BornoCandidateService: NSObject {
             guard (1...192).contains(literalBytes.len), let literalPtr = literalBytes.data,
                   UnsafeBufferPointer(start: literalPtr, count: literalBytes.len)
                     .elementsEqual(input.literal.utf8) else { return }
-            var options = [input.literal]
+            var options = [BornoCandidateRow.typed(input.literal)]
             for i in 1..<count {
                 let bytes = borno_candidates_text(result, i)
                 guard (1...192).contains(bytes.len), let pointer = bytes.data,
                       let word = String(bytes: UnsafeBufferPointer(start: pointer, count: bytes.len),
                                         encoding: .utf8) else { return }
-                options.append(word)
+                if !options.contains(where: { $0.text == word }) { options.append(.word(word)) }
+            }
+            // Retain the four dictionary slots. The optional emoji is a
+            // separate final choice, never a replacement for a ranked word.
+            if input.emojiEnabled, let emoji = BornoEmoji.suggestion(for: input.literal) {
+                options.append(emoji)
             }
             promote(options, for: owner, stamp: stamp, retries: 3)
         case .promote(let options, let retries):
@@ -271,7 +311,7 @@ final class BornoCandidateService: NSObject {
         }
     }
 
-    private func promote(_ options: [String], for owner: BornoInputController,
+    private func promote(_ options: [BornoCandidateRow], for owner: BornoInputController,
                          stamp: BornoCandidateStamp, retries: Int) {
         let geometry = owner.candidateAnchor(for: stamp)
         // A host call can reenter the controller and switch focus.
@@ -282,10 +322,14 @@ final class BornoCandidateService: NSObject {
             else { trace.record(.candidateUnpositioned); clear() }
             return
         }
-        if geometry.alternatesAllowed && show(options, at: geometry.rect) { return }
-        // Five rows may not fit where one row does. A caret-only report
-        // retains the typed preview until the exact mark becomes available.
-        if words.count != 1 || caret != geometry.rect {
+        if geometry.alternatesAllowed {
+            if show(options, at: geometry.rect, keepingSelection: true) { return }
+            // Keep every word if the sixth, optional row cannot fit.
+            if let last = options.last, case .emoji = last.kind,
+               show(Array(options.dropLast()), at: geometry.rect, keepingSelection: true) { return }
+        }
+        // A caret-only report retains a literal until the mark is verified.
+        if rows.count != 1 || caret != geometry.rect || panel?.isVisible == false {
             if !show([options[0]], at: geometry.rect) { clear(); return }
         }
         if !geometry.alternatesAllowed && retries > 0 {
@@ -293,17 +337,29 @@ final class BornoCandidateService: NSObject {
         }
     }
 
-    private func show(_ next: [String], at rect: NSRect) -> Bool {
-        words = next
+    private func show(_ next: [BornoCandidateRow], at rect: NSRect, keepingSelection: Bool = false) -> Bool {
+        let priorRows = rows
+        let priorHighlight = highlight
+        let priorCaret = caret
+        let deliberate = keepingSelection && highlight > 0 && rows.indices.contains(highlight)
+            ? rows[highlight] : nil
+        rows = next
         caret = rect
-        highlight = 0
-        guard paint() else { trace.record(.candidateWindowRejected); return false }
+        highlight = deliberate.flatMap { next.firstIndex(of: $0) } ?? 0
+        guard paint() else {
+            rows = priorRows
+            highlight = priorHighlight
+            caret = priorCaret
+            trace.record(.candidateWindowRejected)
+            return false
+        }
+        needsPanelPaint = false
         trace.record(next.count == 1 ? .candidateLiteral : .candidateRanked)
         return true
     }
 
     private func paint() -> Bool {
-        guard let caret, !words.isEmpty else { return false }
+        guard let caret, !rows.isEmpty else { return false }
         #if BORNO_TESTING
         if !testExerciseWindow { return caret.height > 0 }
         // Exercise the real window ordering without covering the user's
@@ -313,12 +369,25 @@ final class BornoCandidateService: NSObject {
         #else
         if panel == nil { panel = BornoCandidateWindow() }
         #endif
-        return panel?.present(words: words, highlight: highlight, caret: caret) == true
+        let drawn = rows
+        let drawnStamp = stamp
+        return panel?.present(rows: drawn, highlight: highlight, caret: caret) { [weak self] index in
+            guard let self, let drawnStamp, self.stamp == drawnStamp,
+                  let owner = self.owner, drawn.indices.contains(index), index > 0,
+                  self.rows.dropFirst().contains(drawn[index]) else { return }
+            let choice = BornoCandidateChoice(stamp: drawnStamp, text: drawn[index].text)
+            if !owner.commitClickedCandidate(choice) { self.dismiss(for: owner) }
+        } == true
     }
 
     #if BORNO_TESTING
     func testSnapshot(for controller: BornoInputController) -> ([String], Int)? {
-        owner === controller && !words.isEmpty ? (words, highlight) : nil
+        owner === controller && !rows.isEmpty ? (rows.map(\.text), highlight) : nil
+    }
+
+    func testButtons(for controller: BornoInputController) -> [NSButton] {
+        guard owner === controller, let panel, panel.isVisible else { return [] }
+        return panel.contentView?.subviews.flatMap { $0.subviews.compactMap { $0 as? NSButton } } ?? []
     }
     #endif
 }
@@ -354,69 +423,178 @@ final class BornoCandidateWindow: NSPanel {
                       y: y, width: size.width, height: size.height)
     }
 
-    func present(words: [String], highlight: Int, caret: NSRect) -> Bool {
-        let content = Self.content(words: words, highlight: highlight)
+    func stageLiteral(_ text: String) {
+        ignoresMouseEvents = true
+        (contentView as? BornoCandidateCard)?.stageLiteral(text)
+    }
+
+    func present(rows: [BornoCandidateRow], highlight: Int, caret: NSRect,
+                 onChoose: @escaping (Int) -> Void) -> Bool {
+        let content = Self.content(rows: rows, highlight: highlight, onChoose: onChoose)
         let at = NSPoint(x: caret.midX, y: caret.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(at) }),
               let frame = Self.placement(caret: caret, size: content.frame.size, within: screen.visibleFrame)
         else { orderOut(nil); return false }
+        ignoresMouseEvents = rows.count < 2
         contentView = content
         setFrame(frame, display: false)
         if !isVisible { orderFrontRegardless() }
         return isVisible
     }
 
-    static func content(words: [String], highlight: Int) -> NSView {
-        let width: CGFloat = 254
-        let rowHeight: CGFloat = 31
-        let hasChoices = words.count > 1
-        let height: CGFloat = CGFloat(words.count) * rowHeight + (hasChoices ? 49 : 37)
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+    static func content(rows: [BornoCandidateRow], highlight: Int,
+                        onChoose: (@MainActor (Int) -> Void)? = nil) -> NSView {
+        let width: CGFloat = 306
+        let rowHeight: CGFloat = 35
+        let hasChoices = rows.count > 1
+        let bottom: CGFloat = hasChoices ? 35 : 8
+        let height = CGFloat(rows.count) * rowHeight + 34 + bottom
+        let panel = BornoCandidateCard(frame: NSRect(x: 0, y: 0, width: width, height: height))
         panel.wantsLayer = true
-        panel.layer?.cornerRadius = 11
+        panel.layer?.cornerRadius = 12
         panel.layer?.borderWidth = 1
         panel.layer?.borderColor = NSColor.separatorColor.cgColor
         panel.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         panel.setAccessibilityElement(true)
         panel.setAccessibilityRole(.group)
-        panel.setAccessibilityLabel(hasChoices ? "Borno word suggestions" : "Borno phonetic preview")
+        panel.setAccessibilityLabel(hasChoices ? "Borno recommendations" : "Borno phonetic preview")
         if hasChoices {
-            panel.setAccessibilityHelp("Down chooses a suggestion. Return applies it. Escape cancels selection.")
+            panel.setAccessibilityHelp(
+                "Use Up and Down to select, Return to insert, or click a suggestion. Escape clears an active recommendation selection."
+            )
         }
 
-        func label(_ string: String, _ rect: NSRect, _ font: NSFont, _ color: NSColor) -> NSTextField {
+        func label(_ string: String, _ rect: NSRect, _ font: NSFont, _ color: NSColor,
+                   decorative: Bool = false) -> NSTextField {
             let field = NSTextField(labelWithString: string)
             field.frame = rect
             field.font = font
             field.textColor = color
             field.lineBreakMode = .byTruncatingTail
             field.usesSingleLineMode = true
+            if decorative { field.setAccessibilityElement(false) }
             return field
         }
 
-        panel.addSubview(label(hasChoices ? "Suggestions" : "Phonetic preview", NSRect(x: 13, y: height - 24, width: 224, height: 15),
-                               .systemFont(ofSize: 10, weight: .semibold), .secondaryLabelColor))
-        for (i, word) in words.enumerated() {
-            let y = height - 28 - rowHeight * CGFloat(i + 1)
+        func badge(_ text: String, at rect: NSRect) -> NSView {
+            let pill = NSView(frame: rect)
+            pill.wantsLayer = true
+            pill.layer?.cornerRadius = 6
+            pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+            let caption = label(text, NSRect(x: 0, y: 3, width: rect.width, height: 14),
+                                .systemFont(ofSize: 10, weight: .semibold), .secondaryLabelColor,
+                                decorative: true)
+            caption.alignment = .center
+            pill.addSubview(caption)
+            return pill
+        }
+
+        let heading = label(hasChoices ? "Recommendations" : "Phonetic preview",
+                            NSRect(x: 14, y: height - 26, width: 278, height: 18),
+                            .systemFont(ofSize: 12, weight: .semibold), .secondaryLabelColor,
+                            decorative: true)
+        panel.heading = heading
+        panel.addSubview(heading)
+        var accessibilityRows: [Any] = []
+        for (i, entry) in rows.enumerated() {
+            let y = height - 34 - rowHeight * CGFloat(i + 1)
             let row = NSView(frame: NSRect(x: 7, y: y + 1, width: width - 14, height: rowHeight - 2))
             row.wantsLayer = true
-            row.layer?.cornerRadius = 6
-            if i == highlight {
-                row.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.13).cgColor
+            row.layer?.cornerRadius = 7
+            let selected = i == highlight
+            if selected {
+                row.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor
+                let marker = NSView(frame: NSRect(x: 2, y: 7, width: 3, height: 19))
+                marker.wantsLayer = true
+                marker.layer?.cornerRadius = 1.5
+                marker.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+                row.addSubview(marker)
             }
-            row.addSubview(label(word, NSRect(x: 7, y: 2, width: i == 0 ? 179 : 218, height: 24),
-                                 .systemFont(ofSize: 17, weight: i == highlight ? .semibold : .regular),
-                                 .labelColor))
-            if i == 0 {
-                row.addSubview(label("Typed", NSRect(x: 194, y: 7, width: 38, height: 14),
-                                     .systemFont(ofSize: 10, weight: .medium), .secondaryLabelColor))
+            let bold: NSFont.Weight = selected ? .semibold : .regular
+            switch entry.kind {
+            case .typed:
+                let text = label(entry.text, NSRect(x: 13, y: 3, width: 216, height: 26),
+                                 .systemFont(ofSize: 18, weight: bold), .labelColor)
+                text.setAccessibilityLabel(entry.spoken)
+                row.addSubview(text)
+                row.addSubview(badge("Typed", at: NSRect(x: 236, y: 7, width: 45, height: 20)))
+                accessibilityRows.append(text)
+                panel.literalField = text
+            case .word:
+                row.addSubview(label(entry.text, NSRect(x: 13, y: 3, width: 268, height: 26),
+                                     .systemFont(ofSize: 18, weight: bold), .labelColor, decorative: true))
+            case .emoji(let title):
+                row.addSubview(label(entry.text, NSRect(x: 13, y: 4, width: 39, height: 26),
+                                     .systemFont(ofSize: 20), .labelColor, decorative: true))
+                row.addSubview(label(title, NSRect(x: 57, y: 6, width: 171, height: 22),
+                                     .systemFont(ofSize: 14, weight: bold), .labelColor, decorative: true))
+                row.addSubview(badge("Emoji", at: NSRect(x: 236, y: 7, width: 45, height: 20)))
+            }
+            if i > 0 {
+                panel.hideDuringEdit.append(row)
+                let action = BornoCandidateButton(frame: row.bounds) { onChoose?(i) }
+                action.setAccessibilityLabel(entry.spoken)
+                action.setAccessibilityHelp("Inserts this recommendation into the current composing word.")
+                if selected { action.setAccessibilityValue("Selected") }
+                accessibilityRows.append(action)
+                row.addSubview(action)
             }
             panel.addSubview(row)
         }
+        panel.setAccessibilityChildren(accessibilityRows)
         if hasChoices {
-            panel.addSubview(label("↓ Choose   ·   ↩ Apply", NSRect(x: 13, y: 7, width: 224, height: 13),
-                                   .systemFont(ofSize: 10, weight: .regular), .secondaryLabelColor))
+            let separator = NSBox(frame: NSRect(x: 14, y: 29, width: 278, height: 1))
+            separator.boxType = .separator
+            separator.setAccessibilityElement(false)
+            let hint = label("↑ ↓ Select    ↩ Insert    Esc Back",
+                             NSRect(x: 14, y: 9, width: 278, height: 15),
+                             .systemFont(ofSize: 11), .secondaryLabelColor, decorative: true)
+            panel.addSubview(separator)
+            panel.addSubview(hint)
+            panel.hideDuringEdit.append(contentsOf: [separator, hint])
         }
         return panel
     }
+}
+
+private final class BornoCandidateCard: NSView {
+    weak var heading: NSTextField?
+    weak var literalField: NSTextField?
+    var hideDuringEdit: [NSView] = []
+    private var staged = false
+
+    func stageLiteral(_ text: String) {
+        if !staged {
+            staged = true
+            heading?.stringValue = "Phonetic preview"
+            hideDuringEdit.forEach { $0.isHidden = true }
+            setAccessibilityHelp(nil)
+            setAccessibilityLabel("Borno phonetic preview")
+            if let field = literalField { setAccessibilityChildren([field]) }
+        }
+        literalField?.stringValue = text
+        literalField?.setAccessibilityLabel("Typed: \(text)")
+    }
+}
+
+/// A real AppKit control for VoiceOver and mouse activation without making
+/// the suggestion window the key window or stealing a client's focus.
+private final class BornoCandidateButton: NSButton {
+    private let choose: @MainActor () -> Void
+
+    init(frame: NSRect, choose: @escaping @MainActor () -> Void) {
+        self.choose = choose
+        super.init(frame: frame)
+        title = ""
+        isBordered = false
+        focusRingType = .none
+        target = self
+        action = #selector(invoke(_:))
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    @objc private func invoke(_ sender: Any?) { choose() }
 }

@@ -650,6 +650,114 @@ private func pendingOptions(_ rig: Rig, atLeast count: Int = 2, timeout: TimeInt
 }
 
 do {
+    let service = BornoCandidateService.shared
+    let pref = BornoPreferences.shared
+    service.testSkipWorker = true // exact emoji suggestions need no dictionary result
+    defer { service.testSkipWorker = false; pref.setEmojiSuggestions(true); pref.setLayout(.borno) }
+    check(pref.snapshot.suggestions && pref.snapshot.emojiSuggestions, "emoji enabled by default with suggestions")
+    let rig = Rig("emoji keyboard selection", prefix: "🧪", suffix: "Z")
+    rig.client.candidateRect = syntheticCaret
+    rig.type("kanna")
+    check(rig.shown == "কান্না" && rig.client.inserts == 0, "literal typing never waits for emoji")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "native preview offers an exact Bengali emoji")
+    check(rig.key("\r", code: enter) && rig.client.view.string == "🧪কান্নাZ",
+          "ordinary Return keeps Bengali even with an emoji")
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"] && rig.key("\u{F701}", code: down),
+          "Down deliberately highlights the emoji")
+    check(rig.key(" ", code: UInt16(kVK_Space)) && rig.client.view.string == "🧪কান্নাকান্না Z",
+          "even a highlighted emoji cannot replace the word on Space")
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"] && rig.key("\u{F701}", code: down)
+          && rig.key("\r", code: enter), "explicit Return on the emoji inserts it")
+    check(rig.client.view.string == "🧪কান্নাকান্না 😢Z" && rig.client.inserts == 3,
+          "emoji replaces just the owned mark, leaving both neighbouring strings intact")
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "emoji shown before toggling it off")
+    let toggle = rig.controller.menu()!.item(withTitle: "Emoji suggestions")!
+    check(toggle.state == .on && toggle.isEnabled, "input menu indicates emoji enabled")
+    check(NSApplication.shared.sendAction(toggle.action!, to: rig.controller, from: nil),
+          "the actual input menu selector toggles emoji")
+    check(!pref.snapshot.emojiSuggestions && pref.snapshot.suggestions
+          && service.testSnapshot(for: rig.controller) == nil && rig.shown == "কান্না",
+          "emoji off immediately revokes its options without editing a draft or disabling words")
+    check(rig.key("\r", code: enter), "the retained draft still commits")
+    rig.type("kanna")
+    check(pendingOptions(rig, atLeast: 1, timeout: 0.20)?.0 == ["কান্না"],
+          "literal suggestions still work with emoji disabled")
+    check(rig.key("\r", code: enter), "commit after toggling")
+    pref.setEmojiSuggestions(true)
+    check(BornoEmoji.suggestion(for: "কান্") == nil && BornoEmoji.suggestion(for: "kanna") == nil,
+          "emoji lookup is exact and never offers Latin or incomplete words")
+    for (profile, raw) in [(BornoLayout.borno, "bangladesh"), (.avro, "bangladesh"),
+                           (.khiproClassic, "baxladesh")] {
+        pref.setLayout(profile)
+        let flag = Rig("country emoji in \(profile.title)")
+        flag.client.candidateRect = syntheticCaret
+        flag.type(raw)
+        check(pendingOptions(flag)?.0 == ["বাংলাদেশ", "🇧🇩"],
+              "all three composing layouts can suggest the relevant flag")
+        check(flag.key("\u{F701}", code: down) && flag.key("\r", code: enter)
+              && flag.client.view.string == "🇧🇩", "multi-scalar emoji is committed exactly once")
+    }
+}
+
+do {
+    let service = BornoCandidateService.shared
+    service.testSkipWorker = true
+    service.testExerciseWindow = true
+    defer { service.testExerciseWindow = false; service.testSkipWorker = false }
+    let rig = Rig("accessibility button, exact target", prefix: "🧪", suffix: "Z", frameworkClient: true)
+    rig.client.candidateRect = syntheticCaret
+    rig.type("hasi")
+    check(pendingOptions(rig)?.0 == ["হাসি", "😊"] && service.testVisibleWindow != nil,
+          "real non-key AppKit recommendation panel orders with an emoji")
+    guard let emoji = service.testButtons(for: rig.controller).last, let action = emoji.action
+    else { fatalError("missing native emoji button") }
+    check(emoji.accessibilityLabel()?.contains("Emoji") == true, "native button has an explicit emoji label")
+    check(NSApplication.shared.sendAction(action, to: emoji.target, from: emoji),
+          "the real AppKit button runs a candidate action")
+    check(rig.client.view.string == "🧪😊Z" && rig.client.inserts == 1,
+          "the clicked emoji edits only the still-bound marked word")
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "next composing word produces a fresh choice")
+    guard let old = service.testButtons(for: rig.controller).last, let staleAction = old.action
+    else { fatalError("missing first bound recommendation") }
+    let outside = Client("different binding")
+    rig.controller.testFrameworkBoundClient = outside
+    check(NSApplication.shared.sendAction(staleAction, to: old.target, from: old),
+          "force delivery of stale click")
+    check(rig.shown == "কান্না" && rig.client.inserts == 1 && outside.inserts == 0,
+          "an input-target change rejects the click without even committing literal text")
+    rig.controller.testFrameworkBoundClient = rig.client
+    check(rig.key("\r", code: enter), "normal typed commit remains available")
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "old revision panel fixture")
+    guard let prior = service.testButtons(for: rig.controller).last, let priorAction = prior.action
+    else { fatalError("missing old-revision button") }
+    check(rig.key("r"), "edit advances the same controller's revision")
+    check(NSApplication.shared.sendAction(priorAction, to: prior.target, from: prior),
+          "force delivery of obsolete same-field click")
+    check(rig.client.inserts == 2 && rig.shown != "😢", "old row cannot edit a new revision")
+    check(rig.key("\r", code: enter), "commit the edited draft")
+
+    rig.type("kanna")
+    check(pendingOptions(rig)?.0 == ["কান্না", "😢"], "candidate ready before a reentrant binding change")
+    guard let rebound = service.testButtons(for: rig.controller).last, let reboundAction = rebound.action
+    else { fatalError("missing geometry-rebinding button") }
+    rig.client.didQueryMark = {
+        rig.controller.testFrameworkBoundClient = outside
+    }
+    check(NSApplication.shared.sendAction(reboundAction, to: rebound.target, from: rebound),
+          "candidate action entered before the binding changed")
+    rig.client.didQueryMark = nil
+    check(rig.client.inserts == 3 && rig.shown == "কান্না" && outside.inserts == 0,
+          "a platform rebind during a marked-range read still prevents the click from changing any host")
+    rig.controller.testFrameworkBoundClient = rig.client
+    check(rig.key("\r", code: enter), "rebind rejection did not destroy the original word")
+}
+
+do {
     let rig = Rig("candidate acceptance", prefix: "🧪", suffix: "Z")
     rig.client.candidateRect = syntheticCaret
     rig.type("bhalo")
@@ -959,17 +1067,23 @@ do {
         let directory = URL(fileURLWithPath: preview, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, theme, rows, chosen) in [
-            ("light", NSAppearance.Name.aqua, ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], 1),
-            ("dark", NSAppearance.Name.darkAqua, ["ভাল", "ভালো", "ভালোবাসা", "ভালোবাসি", "ভালোই"], 1),
-            ("typed-dark", NSAppearance.Name.darkAqua, ["অজানা"], 0),
-            ("typed-light", NSAppearance.Name.aqua, ["অজানা"], 0),
+            ("light", NSAppearance.Name.aqua, [BornoCandidateRow.typed("ভাল"), .word("ভালো"),
+                .word("ভালোবাসা"), .word("ভালোবাসি"), .word("ভালোই")], 1),
+            ("dark", NSAppearance.Name.darkAqua, [.typed("ভাল"), .word("ভালো"),
+                .word("ভালোবাসা"), .word("ভালোবাসি"), .word("ভালোই")], 1),
+            ("emoji-light", NSAppearance.Name.aqua, [.typed("ফুল"), .word("ফুলের"),
+                .word("ফুলে"), .word("ফুলগুলো"), .word("ফুলগুলি"), BornoEmoji.suggestion(for: "ফুল")!], 5),
+            ("emoji-dark", NSAppearance.Name.darkAqua, [.typed("ফুল"), .word("ফুলের"),
+                .word("ফুলে"), .word("ফুলগুলো"), .word("ফুলগুলি"), BornoEmoji.suggestion(for: "ফুল")!], 5),
+            ("typed-dark", NSAppearance.Name.darkAqua, [.typed("অজানা")], 0),
+            ("typed-light", NSAppearance.Name.aqua, [.typed("অজানা")], 0),
         ] {
             guard let appearance = NSAppearance(named: theme) else { fatalError("missing system appearance") }
             var rendered: Data?
             appearance.performAsCurrentDrawingAppearance {
                 let window = BornoCandidateWindow()
                 window.appearance = appearance
-                let content = BornoCandidateWindow.content(words: rows, highlight: chosen)
+                let content = BornoCandidateWindow.content(rows: rows, highlight: chosen)
                 window.setContentSize(content.frame.size)
                 window.contentView = content
                 content.layoutSubtreeIfNeeded()
@@ -1114,25 +1228,30 @@ do {
     guard let defaults = UserDefaults(suiteName: defaultsName) else { fatalError("test preference suite") }
     defer { defaults.removePersistentDomain(forName: defaultsName) }
     let settings = BornoPreferences(defaults: defaults)
-    check(settings.snapshot.layout == .borno && settings.snapshot.suggestions, "unset defaults are Borno and suggestions on")
+    check(settings.snapshot.layout == .borno && settings.snapshot.suggestions && settings.snapshot.emojiSuggestions,
+          "unset defaults are Borno, words and emoji on")
     let before = settings.snapshot.generation
     settings.setLayout(.probhat)
     settings.setSuggestions(false)
-    check(settings.snapshot.generation == before + 2, "two changes advance distinct generations")
+    settings.setEmojiSuggestions(false)
+    check(settings.snapshot.generation == before + 3, "three changes advance distinct generations")
     let reloaded = BornoPreferences(defaults: UserDefaults(suiteName: defaultsName))
-    check(reloaded.snapshot.layout == .probhat && !reloaded.snapshot.suggestions,
+    check(reloaded.snapshot.layout == .probhat && !reloaded.snapshot.suggestions
+          && !reloaded.snapshot.emojiSuggestions,
           "saved preference values reload in a new instance on the isolated app domain")
     defaults.set(-5, forKey: "borno.layout.v1")
     defaults.set("malformed", forKey: "borno.suggestions.v1")
+    defaults.set("malformed", forKey: "borno.emojiSuggestions.v1")
     let malformed = BornoPreferences(defaults: defaults)
-    check(malformed.snapshot.layout == .borno && malformed.snapshot.suggestions, "invalid saved values use safe defaults")
+    check(malformed.snapshot.layout == .borno && malformed.snapshot.suggestions && malformed.snapshot.emojiSuggestions,
+          "invalid saved values use safe defaults")
     if let path = ProcessInfo.processInfo.environment["BORNO_PREVIEW_DIRECTORY"] {
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         for (name, theme) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
             guard let appearance = NSAppearance(named: theme) else { fatalError("test appearance") }
             var png: Data?
             appearance.performAsCurrentDrawingAppearance {
-                let rect = NSRect(x: 0, y: 0, width: 475, height: 220)
+                let rect = NSRect(origin: .zero, size: BornoPreferences.panelSize)
                 let panel = NSPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
                                     backing: .buffered, defer: false)
                 panel.appearance = appearance
@@ -1146,9 +1265,12 @@ do {
                     .first { $0.title.hasPrefix("Show offline suggestions") }!
                 let guide = view.subviews.compactMap { $0 as? NSButton }
                     .first { $0.title == "Layout Guide…" }!
+                let emoji = view.subviews.compactMap { $0 as? NSButton }
+                    .first { $0.title == "Show emoji suggestions" }!
                 check(chooser.selectedItem?.title == BornoLayout.probhat.title && toggle.state == .off
-                      && chooser.nextKeyView === toggle && toggle.nextKeyView === guide
-                      && guide.nextKeyView === chooser && guide.action != nil,
+                      && !emoji.isEnabled && emoji.state == .off
+                      && chooser.nextKeyView === toggle && toggle.nextKeyView === emoji
+                      && emoji.nextKeyView === guide && guide.nextKeyView === chooser && guide.action != nil,
                       "native preference controls and the guide are linked for keyboard navigation")
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
                 else { fatalError("preference bitmap unavailable") }
@@ -1189,6 +1311,18 @@ if let pack = ProcessInfo.processInfo.environment["BORNO_TEST_PACK"] {
         check(rig.key("\r", code: enter) && rig.client.view.string == "বাংলা", "no automatic spelling change")
     }
     pref.setLayout(.borno)
+    let growing = Rig("retain deliberate selection as background words arrive")
+    growing.client.candidateRect = syntheticCaret
+    service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 0.24
+    growing.type("ful")
+    check(pendingOptions(growing)?.0 == ["ফুল", "🌸"] && growing.key("\u{F701}", code: down),
+          "emoji choice is available before a delayed dictionary result")
+    let ranked = pendingOptions(growing, atLeast: 6, timeout: 2.6)
+    check(ranked?.0.count == 6 && ranked?.0.first == "ফুল" && ranked?.0.contains("ফুলের") == true
+          && ranked?.0.last == "🌸" && ranked?.1 == 5,
+          "four dictionary suggestions stay in order and a deliberately selected emoji retains selection")
+    check(growing.key("\r", code: enter) && growing.client.view.string == "🌸",
+          "later dictionary promotion cannot replace explicit emoji intent")
     let stale = Rig("settings invalidation of a cold result")
     stale.client.candidateRect = syntheticCaret
     service.testDeferReceiveUntil = ProcessInfo.processInfo.systemUptime + 0.25

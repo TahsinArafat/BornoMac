@@ -62,6 +62,14 @@ make BUILD="$PWD/build/local" verify
 
 [Architecture](ARCHITECTURE.md) · [Core and test corpus](CORE.md) · [Troubleshooting and comparison](docs/START-HERE.md)
 
+### Preparing a download
+
+Current development version: **0.4.1**. For a versioned local archive containing both apps,
+run `make release-preflight` from a clean checkout. It builds and tests both apps in a
+fresh directory, removes known local build-path references, verifies the unpacked archive,
+and writes SHA-256 checksums. It does not install anything, use a Developer ID certificate,
+contact Apple, or publish a release. [Read the distribution checklist](docs/DISTRIBUTION.md).
+
 ### Data and code notices
 
 Borno uses Apple’s InputMethodKit for macOS integration and Rust for typing rules. The suggestion worker reads the bundled [CC0 vocabulary](data/bn/NOTICE.md). Borno does not use a global key monitor, cloud suggestions or personal typing history. For the corresponding data and source notices see [Avro/MPL-1.1](crates/borno-core/data/avro/NOTICE.md), [Khipro/MIT](crates/borno-core/data/khipro/NOTICE.md) and [XKB positional layouts](crates/borno-core/data/fixed/PROVENANCE.md).

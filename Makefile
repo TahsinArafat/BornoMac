@@ -16,21 +16,25 @@ AVRO_SOURCE := $(NOTICES)/Avro/corresponding-source
 SMOKE_APP := $(BUILD)/smoke/BornoSmoke.app
 SMOKE_BIN := $(SMOKE_APP)/Contents/MacOS/Borno
 SMOKE_ID := org.borno.inputmethod.Borno.Smoke
+# Optional release-only mapping is passed by tools/release_preflight.py.
+SWIFT_REMAP_FLAGS := $(if $(BORNO_REMAP_SOURCE),-Xfrontend -file-prefix-map -Xfrontend "$(BORNO_REMAP_SOURCE)=/borno/source" \
+	-Xfrontend -file-prefix-map -Xfrontend "$(BUILD)=/borno/build" -Xfrontend -file-compilation-dir -Xfrontend /borno/source)
 SWIFT_COMMON := -sdk "$(shell xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macos$(MACOS_MIN) \
-	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O
+	-module-cache-path "$(BUILD)/swift-cache" -I "$(CURDIR)/include" -warnings-as-errors -O $(SWIFT_REMAP_FLAGS)
 FRAMEWORKS := -framework AppKit -framework Carbon -framework InputMethodKit
 SHARED := macos/InputMethod/BornoLayout.swift macos/InputMethod/BornoBridge.swift
 GUIDE := macos/Guide/BornoGuideData.swift macos/Guide/BornoGuideView.swift macos/Guide/BornoGuideWindows.swift
 CONTROLLER := $(SHARED) $(GUIDE) macos/InputMethod/InputController.swift macos/InputMethod/BornoCandidates.swift macos/InputMethod/BornoDiagnostics.swift macos/InputMethod/BornoPreferences.swift
 CARGO_FLAGS := --locked --offline --target-dir "$(RUST_BUILD)"
 
-.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test
+.PHONY: all app core-test fingerprint verify ffi-test controller-test smoke lint bench-bridge icons pack-check resources package-local verify-headless headless-native guide guide-test release-preflight release-preflight-test
 all: app guide
 app: icons pack-check resources
 	test "$$(uname -m)" = arm64
 	mkdir -p "$(APP)/Contents/MacOS" "$(BUILD)/swift-cache"
 	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) cargo build $(CARGO_FLAGS) --target $(RUST_TARGET) --release -p borno-ffi
 	xcrun swiftc $(SWIFT_COMMON) -module-name Borno $(CONTROLLER) macos/InputMethod/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(APP_BIN)"
+	@if test -n "$(BORNO_REMAP_SOURCE)"; then xcrun strip -S "$(APP_BIN)"; fi
 	mkdir -p "$(APP)/Contents/Resources"
 	cp "$(ICONS)/Borno.icns" "$(ICONS)/BornoMenu.tiff" "$(APP)/Contents/Resources/"
 	cp macos/Info.plist "$(APP)/Contents/Info.plist"
@@ -43,6 +47,7 @@ app: icons pack-check resources
 guide: app
 	mkdir -p "$(GUIDE_APP)/Contents/MacOS" "$(GUIDE_APP)/Contents/Resources"
 	xcrun swiftc $(SWIFT_COMMON) -module-name BornoGuide $(SHARED) $(GUIDE) macos/Guide/main.swift "$(LIB)" -framework AppKit -o "$(GUIDE_BIN)"
+	@if test -n "$(BORNO_REMAP_SOURCE)"; then xcrun strip -S "$(GUIDE_BIN)"; fi
 	cp "$(ICONS)/Borno.icns" "$(GUIDE_APP)/Contents/Resources/"
 	ditto "$(NOTICES)" "$(GUIDE_APP)/Contents/Resources/Notices"
 	cp macos/Guide/Info.plist "$(GUIDE_APP)/Contents/Info.plist"
@@ -125,8 +130,8 @@ bench-bridge: app
 	xcrun swiftc $(SWIFT_COMMON) -module-name BornoBridgeBench $(CONTROLLER) tests/bridge/main.swift "$(LIB)" $(FRAMEWORKS) -o "$(BUILD)/bridge_bench"
 	"$(BUILD)/bridge_bench"
 
-package-local: verify
-	sh tools/package_local.sh "$(BUILD)"
+# Historical 0.4.0 RC1 is frozen; current source uses the separate workflow.
+package-local: release-preflight
 
 # Hosted source checks: link the actual native executable and C ABI, but
 # require no signing, GUI session, Input Sources, or artifact publishing.
@@ -141,4 +146,10 @@ headless-native:
 	xcrun clang -std=c17 -Wall -Wextra -Werror -arch arm64 -mmacosx-version-min=$(MACOS_MIN) -I include tests/ffi_test.c "$(LIB)" -o "$(BUILD)/headless/ffi_test"
 	"$(BUILD)/headless/ffi_test" "$(CURDIR)/$(PACK)"
 
-verify-headless: lint core-test pack-check headless-native
+verify-headless: lint core-test pack-check headless-native release-preflight-test
+
+release-preflight-test:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/release -p 'test_*.py'
+
+release-preflight: release-preflight-test
+	PYTHONDONTWRITEBYTECODE=1 python3 tools/release_preflight.py

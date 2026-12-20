@@ -328,6 +328,7 @@ if let path = ProcessInfo.processInfo.environment["BORNO_GUIDE_PREVIEW_DIRECTORY
         for (page, layout, level, compact) in [
             ("overview", BornoLayout.borno, 0, false), ("phonetic", .borno, 0, false),
             ("national", .national, 0, false), ("modifier", .probhat, 2, false),
+            ("national-vowels", .nationalVowels, 0, true),
             ("setup", .borno, 0, false), ("setup-compact", .borno, 0, true),
         ] {
             var picture: Data?
@@ -343,12 +344,22 @@ if let path = ProcessInfo.processInfo.environment["BORNO_GUIDE_PREVIEW_DIRECTORY
                     view.testSelect(layout, level: level)
                    if layout.isFixed {
                        focusFixed(window, view)
-                       typePhysical(window, layout == .national ? "fhQVh" : "baLla")
-                       if level == 2 {
-                           sendKey(window, UInt16(kVK_Space), text: " ")
-                           sendKey(window, UInt16(kVK_ANSI_R), flags: rightOption)
+                       if layout == .nationalVowels {
+                           for (i, input) in ["gh", "gd", "gD"].enumerated() {
+                               if i > 0 { sendKey(window, UInt16(kVK_Space), text: " ") }
+                               typePhysical(window, input)
+                           }
+                           check(view.testResult == "আ ই ঈ", "shortcut screenshot reflects real physical practice")
+                           view.layoutSubtreeIfNeeded()
+                           assertContentFits(view.testVisiblePage, "National vowel shortcuts")
+                       } else {
+                           typePhysical(window, layout == .national ? "fhQVh" : "baLla")
+                           if level == 2 {
+                               sendKey(window, UInt16(kVK_Space), text: " ")
+                               sendKey(window, UInt16(kVK_ANSI_R), flags: rightOption)
+                           }
+                           check(view.testResult.hasPrefix("বাংলা"), "fixed-layout screenshot includes real physical practice")
                        }
-                       check(view.testResult.hasPrefix("বাংলা"), "fixed-layout screenshot includes real physical practice")
                    }
                 }
                 view.layoutSubtreeIfNeeded()

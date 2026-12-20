@@ -1316,8 +1316,10 @@ do {
     }
     let delayed = Rig("deferred hasanta range", prefix: "🧪", suffix: "Z")
     delayed.client.deferMarkReport = true
+    check(delayed.key("g", code: g), "delayed client accepts the prefix")
     delayed.client.hideMarkReads = 1
-    check(delayed.key("g", code: g) && delayed.key("d", code: d, mods: .shift)
+    delayed.client.returnOldCaretInMark = true
+    check(delayed.key("d", code: d, mods: .shift)
           && delayed.client.view.string == "🧪ঈZ", "briefly delayed range still composes in the same caret")
     let mapped = Rig("unchanged physical signs and conjunct")
     for code in [UInt16(kVK_ANSI_J), g, UInt16(kVK_ANSI_K)] {
@@ -1331,9 +1333,13 @@ do {
           && mapped.client.view.string.hasSuffix("অঔ।॥"), "direct vowels and both danda levels stay native")
     check(mapped.key("x", code: g) && mapped.key("x", code: g, repeated: true)
           && mapped.client.view.string.hasSuffix("্্") && mapped.shown.isEmpty, "auto-repeat does not lose or duplicate g")
-    for (code, modifiers) in [(UInt16(kVK_Space), NSEvent.ModifierFlags()), (enter, []),
-                             (UInt16(kVK_Tab), []), (UInt16(kVK_LeftArrow), []),
-                             (UInt16(kVK_ANSI_A), .command), (UInt16(kVK_ANSI_B), right)] {
+    let left = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
+    let boundaries: [(UInt16, NSEvent.ModifierFlags)] = [
+        (UInt16(kVK_Space), []), (enter, []), (UInt16(kVK_Tab), []),
+        (UInt16(kVK_Tab), .shift), (UInt16(kVK_LeftArrow), []),
+        (UInt16(kVK_ANSI_A), .command), (UInt16(kVK_ANSI_B), right), (UInt16(kVK_ANSI_D), left),
+    ]
+    for (code, modifiers) in boundaries {
         let rig = Rig("boundary finalizes and forwards")
         check(rig.key("g", code: g), "stage before boundary")
         check(!rig.key("x", code: code, mods: modifiers) && rig.client.view.string == "্"

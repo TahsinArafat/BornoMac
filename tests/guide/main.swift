@@ -41,6 +41,7 @@ for layout in [BornoLayout.national, .probhat] {
         guard let guide = window.contentView as? BornoGuideView else { fatalError("standalone content") }
         guide.testSelect(layout, level: level)
         check(guide.testTiles.count == 47, "every mapped physical key has one visible tile")
+        check(guide.testTiles.allSatisfy(\.title.isEmpty), "keycaps must not draw a second default button title")
         for (button, cell) in zip(guide.testTiles, rows.flatMap({ $0 })) {
             check(button.isEnabled == (cell.output != nil) && button.accessibilityLabel() != nil,
                   "macOS fallback is explicit and accessible")
@@ -101,6 +102,40 @@ func assertContentFits(_ page: NSView, _ name: String) {
         assertContentFits(item, name)
     }
 }
+
+// The readout uses the app Bengali face without changing content, English,
+// emoji or a dotted-vowel keycap's enclosing grapheme.
+func fontName(in text: NSAttributedString, at token: String) -> String? {
+    let range = (text.string as NSString).range(of: token)
+    guard range.location != NSNotFound else { return nil }
+    return (text.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont)?.fontName
+}
+check(fontName(in: guide.testSampleRuns, at: "আমি") ==
+      BornoTypography.bengali(size: 24, emphasis: true).fontName, "overview uses the emphasized Bengali face")
+let bundledFontMode = ProcessInfo.processInfo.environment["BORNO_TEST_FONT_DIRECTORY"] != nil
+if bundledFontMode {
+    check(fontName(in: guide.testSampleRuns, at: "আমি") == "Bornomala-Bold",
+          "the packaged Guide uses the original Bornomala Bold face")
+}
+guide.testSelect(.latin)
+guide.testPractice("ASCII ক্ষ্ম 🧪")
+let mixed = guide.testResultRuns
+check(mixed.string == "ASCII ক্ষ্ম 🧪", "attributing mixed preview text does not change Unicode")
+check(fontName(in: mixed, at: "ক্ষ্ম") == BornoTypography.bengali(size: 23).fontName,
+      "mixed preview applies the Bengali face to an entire conjunct")
+if bundledFontMode {
+    check(fontName(in: mixed, at: "ক্ষ্ম") == "Bornomala-Regular",
+          "the packaged Guide uses the original Bornomala Regular face")
+}
+let native = NSFont.systemFont(ofSize: 23, weight: .medium).fontName
+check(fontName(in: mixed, at: "ASCII") == native && fontName(in: mixed, at: "🧪") == native,
+      "Latin and emoji use ordinary native fallback")
+guide.testSelect(.national)
+guard let sign = guide.testTileGlyphs.first(where: { $0.string.contains("◌া") })
+    else { fatalError("National contains a key with a dotted-circle vowel") }
+check(fontName(in: sign, at: "◌া") == BornoTypography.bengali(size: 18).fontName,
+      "dotted marks get the Bengali face without changing their text")
+guide.testStarter()
 
 window.setContentSize(BornoGuideView.minimumSize)
 for page in BornoGuideView.Page.allCases {

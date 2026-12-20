@@ -25,6 +25,53 @@ private final class GuideCard: NSView {
     }
 }
 
+/// Use separate lines so tall Bengali vowel marks cannot collide with the
+/// Roman key. The labels are decorative; the native button receives clicks,
+/// keyboard focus and the accessible label.
+private final class GuideTile: NSButton {
+    private final class Caption: NSTextField {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private let key = Caption(labelWithString: "")
+    private let output = Caption(labelWithString: "")
+    private let compact: Bool
+
+    init(key text: String, glyph: NSAttributedString, compact: Bool) {
+        self.compact = compact
+        super.init(frame: .zero)
+        title = ""
+        bezelStyle = .regularSquare
+        key.stringValue = text
+        key.font = .monospacedSystemFont(ofSize: compact ? 10 : 13, weight: .semibold)
+        key.textColor = .secondaryLabelColor
+        output.attributedStringValue = glyph
+        for caption in [key, output] {
+            caption.alignment = .center
+            caption.maximumNumberOfLines = 1
+            caption.lineBreakMode = .byTruncatingTail
+            caption.setAccessibilityElement(false)
+            addSubview(caption)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let contentWidth = max(0, bounds.width - 8)
+        func line(_ top: CGFloat, _ height: CGFloat) -> NSRect {
+            NSRect(x: 4, y: isFlipped ? top : bounds.height - top - height, width: contentWidth, height: height)
+        }
+        key.frame = compact ? line(4, 13) : line(11, 18)
+        output.frame = compact ? line(16, 24) : line(30, 36)
+    }
+
+    #if BORNO_GUIDE_TEST
+    var testGlyph: NSAttributedString { output.attributedStringValue }
+    #endif
+}
+
 /// One companion view, reused by the standalone app and the input menu.
 /// Its layout selection and practice text belong only to this window.
 final class BornoGuideView: NSView, NSTextFieldDelegate {
@@ -147,6 +194,31 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         return text
     }
 
+    /// Keep Roman key labels, symbols and emoji drawn with the host's normal
+    /// fallback. Use the bundled face for Bengali graphemes, not the whole row.
+    private static func bengaliDisplay(_ value: String, size: CGFloat, weight: NSFont.Weight,
+                                      emphasis: Bool = false, color: NSColor,
+                                      style: NSParagraphStyle? = nil) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color
+        ]
+        if let style { attributes[.paragraphStyle] = style }
+        let rendered = NSMutableAttributedString(string: value, attributes: attributes)
+        var offset = 0
+        var bengali: NSFont?
+        for character in value {
+            let length = String(character).utf16.count
+            if character.unicodeScalars.contains(where: { (0x0980...0x09FF).contains($0.value) }) {
+                if bengali == nil { bengali = BornoTypography.bengali(size: size, emphasis: emphasis) }
+                if let bengali {
+                    rendered.addAttribute(.font, value: bengali, range: NSRange(location: offset, length: length))
+                }
+            }
+            offset += length
+        }
+        return rendered
+    }
+
     private final class SetupStep: NSView {
         override var isFlipped: Bool { true }
 
@@ -184,7 +256,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         backdrop.borderWidth = 0
         backdrop.fillColor = .windowBackgroundColor
         divider.boxType = .separator
-        brand.font = .systemFont(ofSize: 31, weight: .semibold)
+        brand.font = BornoTypography.bengali(size: 31, emphasis: true)
         brand.alignment = .center
         brand.textColor = .controlAccentColor
         brand.setAccessibilityElement(false)
@@ -196,7 +268,8 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
         introKicker.textColor = .controlAccentColor
         sampleKeys.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
-        sampleResult.stringValue = BornoGuideData.practice("ami bangla", layout: .borno)
+        sampleResult.attributedStringValue = Self.bengaliDisplay(BornoGuideData.practice("ami bangla", layout: .borno),
+            size: 24, weight: .semibold, emphasis: true, color: .labelColor)
         sampleResult.setAccessibilityLabel("Sample Bangla output")
         configure(sampleButton, #selector(tryStarter(_:)), help: "Preview the Borno Phonetic sample without changing your keyboard.")
         configure(setupButton, #selector(openSetup(_:)), help: "Read the manual setup steps.")
@@ -375,20 +448,15 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
     private func tile(key: String, output: String, hint: String, size: CGFloat, tag: Int,
                       action: Selector, enabled: Bool = true) -> NSButton {
-        let button = NSButton(title: "", target: self, action: action)
-        button.tag = tag
-        button.bezelStyle = .regularSquare
-        button.isEnabled = enabled
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        let label = NSMutableAttributedString(string: key + "\n",
-            attributes: [.font: NSFont.monospacedSystemFont(ofSize: size < 20 ? 10 : 13, weight: .semibold),
-                         .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style])
-        label.append(NSAttributedString(string: output,
-            attributes: [.font: NSFont.systemFont(ofSize: size, weight: .medium),
-                         .foregroundColor: NSColor.labelColor, .paragraphStyle: style]))
-        button.attributedTitle = label
-        button.cell?.wraps = true
+        let glyph = Self.bengaliDisplay(output, size: size, weight: .medium,
+            color: enabled ? .labelColor : .tertiaryLabelColor, style: style)
+        let button = GuideTile(key: key, glyph: glyph, compact: size < 20)
+        button.target = self
+        button.action = action
+        button.tag = tag
+        button.isEnabled = enabled
         button.setAccessibilityLabel(key + ", " + hint)
         button.toolTip = hint
         return button
@@ -463,8 +531,8 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     private func updateResult() {
         let value = selected.isFixed ? fixedPractice
             : BornoGuideData.practice(practiceInput.stringValue, layout: selected)
-        result.stringValue = value.isEmpty ? "Your Bangla preview appears here" : value
-        result.textColor = value.isEmpty ? .placeholderTextColor : .labelColor
+        result.attributedStringValue = Self.bengaliDisplay(value.isEmpty ? "Your Bangla preview appears here" : value,
+            size: 23, weight: .medium, color: value.isEmpty ? .placeholderTextColor : .labelColor)
         result.setAccessibilityValue(value.isEmpty ? "No practice text" : value)
     }
 
@@ -514,9 +582,16 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
     #if BORNO_GUIDE_TEST
     var testResult: String { result.stringValue }
+    var testResultRuns: NSAttributedString { result.attributedStringValue }
+    var testSampleRuns: NSAttributedString { sampleResult.attributedStringValue }
+    func testPractice(_ value: String) {
+        practiceInput.stringValue = value
+        updateResult()
+    }
     var testPage: Page { page }
     var testLayout: BornoLayout { selected }
     var testTiles: [NSButton] { explorer.subviews.compactMap { $0 as? NSButton } }
+    var testTileGlyphs: [NSAttributedString] { explorer.subviews.compactMap { ($0 as? GuideTile)?.testGlyph } }
     var testSetupVisible: Bool { !setup.isHidden }
     var testPracticeInputVisible: Bool { !practiceInput.isHidden }
     var testVisiblePage: NSView {

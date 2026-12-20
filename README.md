@@ -71,3 +71,5 @@ The `guide` target builds **both** apps. Building or opening the Guide does not 
 ### Data and code notices
 
 Borno uses Apple’s InputMethodKit and a Rust typing engine. Suggestions use a bundled [CC0 Bengali vocabulary](data/bn/NOTICE.md). There is no global key monitor, cloud suggestion service, or personal typing history. See the [Avro/MPL-1.1](crates/borno-core/data/avro/NOTICE.md), [Khipro/MIT](crates/borno-core/data/khipro/NOTICE.md), and [XKB](crates/borno-core/data/fixed/PROVENANCE.md) notices.
+
+The Guide and suggestion panel use [Bornomala](data/fonts/bornomala/NOTICE.md) Regular and Bold for Bengali text. Designed by Jayed Ahsan Saad and published by Codepotro under SIL OFL 1.0, the fonts are used inside Borno only. The keyboard doesn’t change your editor’s font.

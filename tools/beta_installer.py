@@ -54,7 +54,7 @@ COMPONENTS = (
     Component("keyboard", "Keyboard.pkg", "Borno.app", "org.borno.inputmethod.Borno",
               "Borno", "/Library/Input Methods", "Borno keyboard"),
     Component("guide", "Guide.pkg", "Borno Guide.app", "org.borno.guide.Borno",
-              "BornoGuide", "/Applications", "Borno Guide"),
+              "BornoGuide", "/Applications", "Borno Guide (Home Applications)"),
 )
 
 
@@ -104,25 +104,38 @@ def distribution(version: str, build: str) -> ET.Element:
 def installer_resources(version: str, build: str) -> dict[str, str]:
     def page(title: str, body: str) -> str:
         return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
-                f"<title>{title}</title></head><body><h1>{title}</h1>{body}</body></html>\n")
+                f"<title>{title}</title>"
+                "<style>body{font:15px/1.45 -apple-system,sans-serif;margin:16px}"
+                "h1{font-size:24px}h2{font-size:18px}</style>"
+                f"</head><body><h1>{title}</h1>{body}</body></html>\n")
 
     return {
         "Welcome.html": page(
             f"Borno {version} (build {build})",
             "<p><strong>Unsigned, unnotarized local beta.</strong> Apple Silicon, macOS 13 or later.</p>"
-            "<p>This installer copies the keyboard to <code>~/Library/Input Methods/</code> and the "
-            "Guide to <code>~/Applications/</code>. It does not enable or select the keyboard.</p>"
+            "<p>This installer copies two apps into your home folder. It does not enable or select "
+            "the keyboard.</p>"
+            "<ul><li><strong>Borno</strong> (keyboard): <code>~/Library/Input Methods/</code></li>"
+            "<li><strong>Borno Guide</strong> (standalone app): <code>~/Applications/</code>, "
+            "not the shared <code>/Applications/</code> folder.</li></ul>"
+            "<p>The final screen shows how to open the Guide without enabling the keyboard.</p>"
             "<p>Before updating, switch to another input source and keep your working "
             "Borno.app and Guide (if installed) backed up outside their install folders.</p>"
             "<p>If macOS blocks this test package, stop. Do not turn off macOS security protections.</p>",
         ),
         "Conclusion.html": page(
-            "Set up Borno",
-            "<p>Open <strong>Finder → Go → Go to Folder</strong> and enter "
-            "<code>~/Applications/</code> to launch <strong>Borno Guide</strong>.</p>"
-            "<p>Add Borno yourself in <strong>System Settings → Keyboard → Text Input → Edit → + → "
-            "Bengali</strong>. If it does not appear, save your work and sign out and back in before "
+            "Open Borno Guide",
+            "<p>Find the Guide in <strong>your home Applications folder</strong>, not the shared "
+            "<code>/Applications/</code> folder. You do not need to enable the keyboard to use it.</p>"
+            "<ol><li>Switch to Finder and press <strong>⇧⌘G (Shift–Command–G)</strong>, or choose "
+            "<strong>Go → Go to Folder</strong>.</li><li>Enter <code>~/Applications/</code> and press "
+            "<strong>Return</strong>.</li><li>Double-click <strong>Borno Guide</strong>.</li></ol>"
+            "<h2>Enable the keyboard (optional)</h2>"
+            "<p>In <strong>System Settings → Keyboard → Text Input → Edit → + → Bengali</strong>, "
+            "add Borno. If it does not appear, save your work and sign out and back in before "
             "retrying. The installer does not sign you out.</p>"
+            "<p>Once Borno is selected in the macOS Input menu, reopen the menu and choose "
+            "<strong>Layout Guide…</strong> to open the same Guide.</p>"
             "<p>To roll back, switch to another input source before restoring your own backup.</p>",
         ),
     }

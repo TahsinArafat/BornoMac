@@ -134,6 +134,21 @@ class BetaInstallerTests(unittest.TestCase):
         self.assertIn("~/Applications/", ui["Conclusion.html"])
         self.assertIn("does not sign you out", ui["Conclusion.html"])
 
+    def test_guide_location_is_visibly_distinct_and_independent(self):
+        self.assertEqual(distribution(VERSION, BUILD).find("choice[@id='guide']").get("title"),
+                         "Borno Guide (Home Applications)")
+        ui = installer_resources(VERSION, BUILD)
+        for page in ui.values():
+            self.assertIn('charset="utf-8"', page)
+            self.assertIn("<code>~/Applications/</code>", page)
+            self.assertIn("not the shared <code>/Applications/</code>", page)
+        finish = ui["Conclusion.html"]
+        self.assertLess(finish.index("<h1>Open Borno Guide</h1>"),
+                        finish.index("<h2>Enable the keyboard (optional)</h2>"))
+        for action in ("⇧⌘G (Shift–Command–G)", "Go → Go to Folder", "Double-click",
+                       "You do not need to enable the keyboard", "Layout Guide…"):
+            self.assertIn(action, finish)
+
 
 if __name__ == "__main__":
     unittest.main()

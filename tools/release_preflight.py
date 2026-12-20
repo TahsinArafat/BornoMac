@@ -232,12 +232,22 @@ installs or enables an input source.
    previous keyboard and Guide outside their install folders.
 2. In Finder, choose **Go → Go to Folder** and enter
    `~/Library/Input Methods/`. Create this folder if needed, then copy only
-   **Borno.app** there. Open **Borno Guide.app** from the extracted ZIP to
-   browse layouts and practise, or copy it to `~/Applications/`. Do not put
-   the Guide in Input Methods.
+   **Borno.app** there. Open **Borno Guide.app** from the extracted ZIP, or
+   copy it to your home Applications folder (`~/Applications/`). Do not
+   put the Guide in Input Methods.
 3. Open **System Settings → Keyboard → Text Input → Edit**, click **+**, then
    add **Borno** under **Bengali**. Choose Borno from the macOS Input menu.
    If it is not listed, save your work, sign out and back in, then retry.
+
+## Find Borno Guide
+
+If you copied the Guide to your home Applications folder, switch to
+**Finder** and press **⇧⌘G (Shift–Command–G)**. Enter `~/Applications/`,
+press **Return**, and double-click **Borno Guide**. This is not the shared
+`/Applications/` folder. You can use the Guide without enabling Borno.
+
+If Borno is already selected in the macOS Input menu, reopen that menu and
+choose **Layout Guide…**.
 
 ## Uninstall
 
@@ -280,10 +290,19 @@ INSTALL
    ~/Library/Input Methods/Borno.app and the Guide to
    ~/Applications/Borno Guide.app. The installer does not run scripts,
    enable a keyboard, change preferences, or sign you out.
-3. To open the Guide, use Finder → Go → Go to Folder and enter ~/Applications/.
-   Add Borno in System Settings → Keyboard → Text Input → Edit → + → Bengali.
+3. Add Borno in System Settings → Keyboard → Text Input → Edit → + → Bengali.
    Select Borno in the macOS Input menu. If not listed, save your work and
    sign out and back in before retrying.
+
+FIND BORNO GUIDE
+
+1. Switch to Finder and press ⇧⌘G (Shift–Command–G), or choose Go → Go to Folder.
+2. Enter ~/Applications/ and press Return. This is your home Applications
+   folder, not the shared /Applications/ folder.
+3. Double-click Borno Guide. You do not need to enable Borno to use it.
+
+If Borno is already selected in the macOS Input menu, reopen that menu and
+choose “Layout Guide…”.
 
 UNINSTALL
 

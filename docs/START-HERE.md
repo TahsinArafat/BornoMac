@@ -1,6 +1,6 @@
 # Get started with Borno
 
-[Install](#install-borno) · [Enable](#enable-borno-and-pick-a-layout) · [Update or roll back](#update-or-roll-back) · [Uninstall](#uninstall-borno)
+[Install](#install-borno) · [Find Borno Guide](#find-borno-guide) · [Enable](#enable-borno-and-pick-a-layout) · [Update or roll back](#update-or-roll-back) · [Uninstall](#uninstall-borno)
 
 Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do different things:
 
@@ -30,7 +30,17 @@ Keep `SHA256SUMS` with the downloads. In Terminal, run `shasum -a 256 -c SHA256S
 
 **From the unsigned beta package**
 
-Open the `.pkg` only if you intend to test this beta. If you have the DMG, it contains that same `.pkg`. The package is designed to put **Borno.app** in `~/Library/Input Methods/` and **Borno Guide.app** in `~/Applications/` for the current user. It doesn’t enable or select Borno or sign you out. Package contents and destination rules were checked; an actual fresh install, upgrade, and rollback were not part of those checks.
+Open the `.pkg` only if you intend to test this beta. If you have the DMG, it contains that same `.pkg`. The package is designed to put **Borno.app** in `~/Library/Input Methods/` and **Borno Guide.app** in your home Applications folder for the current user. It doesn’t enable or select Borno or sign you out. Package contents and destination rules were checked; an actual fresh install, upgrade, and rollback were not part of those checks.
+
+## Find Borno Guide
+
+The beta installer puts **Borno Guide** in your home Applications folder, not in the shared `/Applications/` folder. You don’t have to enable Borno to open the Guide.
+
+1. Switch to **Finder** and press **⇧⌘G (Shift–Command–G)**, or choose **Go → Go to Folder**.
+2. Enter `~/Applications/` and press **Return**.
+3. Double-click **Borno Guide**.
+
+If you kept the Guide elsewhere after extracting the manual ZIP, open it from that location instead. If Borno is already selected in the macOS Input menu, reopen that menu and choose **Layout Guide…**.
 
 ## Enable Borno and pick a layout
 

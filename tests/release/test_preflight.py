@@ -6,7 +6,8 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from release_preflight import (PreflightError, build_preflight, check_zip, inventory, markers,
-                               public_asset_base, public_beta_tag, stage_public_assets, write_zip)
+                               install_note, installer_note, public_asset_base, public_beta_tag,
+                               stage_public_assets, write_zip)
 
 
 class PrivacyAndArchiveTests(unittest.TestCase):
@@ -91,6 +92,24 @@ class PrivacyAndArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(PreflightError, "machine-specific"):
                 stage_public_assets(result, public_asset_base(public_beta_tag("0.4.1", "1"), "10"),
                                     image, archive, markers([]))
+
+    def test_both_downloads_explain_guide_path_and_retained_uninstall(self):
+        for note in (install_note("0.4.1", "10"), installer_note("0.4.1", "10")):
+            with self.subTest(note=note.splitlines()[0]):
+                start = note.lower().index("find borno guide")
+                end = note.lower().index("uninstall", start)
+                guide = " ".join(note[start:end].split())
+                self.assertIn("⇧⌘G (Shift–Command–G)", guide)
+                self.assertIn("~/Applications/", guide)
+                self.assertIn("not the shared", guide)
+                self.assertIn("Input menu", guide)
+                self.assertIn("Layout Guide…", guide)
+                self.assertIn("without enabling Borno" if note.startswith("#") else
+                              "do not need to enable Borno", guide)
+                uninstall = note[end:]
+                self.assertIn("~/Library/Input Methods/Borno.app", uninstall)
+                self.assertIn("~/Applications/Borno Guide.app", uninstall)
+                self.assertIn("preferences, backups", uninstall)
 
     def test_archive_file_set_and_root_name(self):
         with tempfile.TemporaryDirectory() as dir_:

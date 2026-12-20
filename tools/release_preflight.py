@@ -421,6 +421,9 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
         (payload / "START-HERE.md").write_text(install_note(version, build_number, beta_tag),
                                               encoding="utf-8")
         shutil.copyfile(ROOT / "docs/NATIONAL-VOWELS.md", payload / "NATIONAL-VOWELS.md")
+        if beta_tag is None and (version, build_number) == ("0.4.2", "15"):
+            note_name = "TEST-SUGGESTION-CONTINUITY.md"
+            shutil.copyfile(ROOT / "docs" / note_name, payload / note_name)
         verify_apps(payload, (version, build_number))
         needles = markers([ROOT, native, scratch])
         manifest = inventory(payload, needles)

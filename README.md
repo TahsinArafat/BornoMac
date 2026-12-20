@@ -93,3 +93,21 @@ The `guide` target builds both apps but does not install them. `make verify` run
 Borno uses Apple’s InputMethodKit with a Rust engine and a bundled [CC0 Bengali vocabulary](data/bn/NOTICE.md). It does not use a global key monitor, save personal typing history, or send your typing to a cloud suggestion service.
 
 [Bornomala](data/fonts/bornomala/NOTICE.md) Regular and Bold were designed by Jayed Ahsan Saad and published by Codepotro under SIL OFL 1.0. See the [Avro](crates/borno-core/data/avro/NOTICE.md), [Khipro](crates/borno-core/data/khipro/NOTICE.md), and [XKB](crates/borno-core/data/fixed/PROVENANCE.md) notices for their source and licensing details.
+
+## License
+
+Borno’s first-party source code is licensed under the [GNU General Public
+License, version 3 only](LICENSE) (`GPL-3.0-only`). This grant does not
+relicense material from other authors.
+
+The [Khipro rules](crates/borno-core/data/khipro/NOTICE.md) and
+[XKB mappings](crates/borno-core/data/fixed/PROVENANCE.md) retain their
+original notices. The [Bengali word list](data/bn/NOTICE.md) is CC0 1.0; the
+[Bornomala fonts](data/fonts/bornomala/NOTICE.md) are SIL OFL 1.0.
+
+The [Avro rule data and generated Rust table](crates/borno-core/data/avro/NOTICE.md)
+are licensed under MPL 1.1, not GPL. The current build compiles the table into
+the keyboard; the upstream notice does not offer a GPL alternative.
+Do not assume this repository’s GPL grant authorizes redistribution of the
+combined binary under GPL alone. See [Mozilla’s MPL 1.1 compatibility
+FAQ](https://www.mozilla.org/en-US/MPL/1.1/FAQ/).

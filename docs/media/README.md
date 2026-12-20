@@ -21,3 +21,7 @@ The renders are created under that build directory's `previews/`. The two Guide 
 rendered offscreen by the Mac controller test with the synthetic
 `matrrivasha` → **মাতৃভাশা** / **মাতৃভাষা** fixture. They show the panel
 used in 0.4.2 beta 1, not a screenshot of a user's document.
+
+## National vowel shortcuts in 0.4.2 beta 2
+
+`borno-national-vowels-light.png` and `borno-national-vowels-dark.png` use the `guide-national-vowels-*.png` renders from the build 14 Guide tests. Synthetic key presses put **আ ই ঈ** in the practice field. Non-display metadata was removed; pixels were not edited. These are not screenshots of another app or a user’s desktop.

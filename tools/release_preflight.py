@@ -17,12 +17,14 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
-from beta_installer import BetaInstallerError, COMPONENTS, HOME_DOMAIN, build_beta
+from beta_installer import (BetaInstallerError, COMPONENTS, HOME_DOMAIN, PUBLIC_REPO_URL,
+                            build_beta, release_heading)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTDIR = ROOT / "build" / "release-preflight"
-PUBLIC_RELEASE_URL = "https://github.com/TahsinArafat/BornoMac/releases/tag"
-PUBLIC_SOURCE_URL = "https://github.com/TahsinArafat/BornoMac/tree"
+PUBLIC_RELEASE_URL = f"{PUBLIC_REPO_URL}/releases/tag"
+PUBLIC_SOURCE_URL = f"{PUBLIC_REPO_URL}/tree"
+PUBLIC_DOWNLOAD_URL = f"{PUBLIC_REPO_URL}/releases/download"
 BUNDLES = {
     "Borno.app": ("org.borno.inputmethod.Borno", "Borno"),
     "Borno Guide.app": ("org.borno.guide.Borno", "BornoGuide"),
@@ -226,13 +228,15 @@ def stage_public_assets(result: Path, base: str, image: Path, archive: Path,
 
 
 def install_note(version: str, build: str, beta_tag: str | None = None) -> str:
-    label = f"{beta_tag[1:]} unsigned beta" if beta_tag else f"{version} local preflight"
+    heading = (release_heading(version, build, beta_tag) if beta_tag
+               else f"Borno {version} local preflight (build {build})")
     release = (
-        f"[Release notes and checksums]({PUBLIC_RELEASE_URL}/{beta_tag}) · "
+        f"[Release notes]({PUBLIC_RELEASE_URL}/{beta_tag}) · "
+        f"[Checksums]({PUBLIC_DOWNLOAD_URL}/{beta_tag}/SHA256SUMS) · "
         f"[Exact source and build instructions]({PUBLIC_SOURCE_URL}/{beta_tag})\n\n"
         if beta_tag else ""
     )
-    return f"""# Borno {label} (build {build})
+    return f"""# {heading}
 
 {release}**Test build only.** Both apps are ad-hoc signed, not Developer ID-signed or
 notarized. A downloaded copy can be blocked by macOS. If it is blocked, stop;
@@ -262,6 +266,13 @@ press **Return**, and double-click **Borno Guide**. This is not the shared
 If Borno is already selected in the macOS Input menu, reopen that menu and
 choose **Layout Guide…** to view the layout reference in Borno’s panel.
 
+## Try the National vowel shortcuts
+
+In Borno Guide, choose **Layouts → National (Jatiya, vowel shortcuts)**.
+Press and release **g**, then press **h** for **আ**. You do not have to enable
+the keyboard to try this. See the [shortcut table](NATIONAL-VOWELS.md).
+Your existing **National (Jatiya, XKB)** selection will not change.
+
 ## Uninstall
 
 1. Switch to **ABC** or another input source and quit **Borno Guide**.
@@ -272,8 +283,9 @@ choose **Layout Guide…** to view the layout reference in Borno’s panel.
    preferences, backups, and other input methods. If Borno still appears in
    the menu, save your work and sign out and back in.
 
-**Roll back instead:** switch to ABC before restoring your previous app
-copies. Add Borno again if needed.
+**Roll back instead:** before restoring an older build, reselect
+**National (Jatiya, XKB)** if you were using the new vowel shortcut mode.
+Switch to ABC before restoring your previous copies. Add Borno again if needed.
 
 **Licenses:** open Show Package Contents → Contents/Resources/Notices in
 either app for GPL 3.0 and third-party materials, including the exact MIT
@@ -285,13 +297,15 @@ Test with a synthetic word in a blank document before replacing a stable copy.
 
 
 def installer_note(version: str, build: str, beta_tag: str | None = None) -> str:
-    label = beta_tag[1:] if beta_tag else version
+    heading = release_heading(version, build, beta_tag)
     release = (
-        f"Release notes and checksums: {PUBLIC_RELEASE_URL}/{beta_tag}\n"
+        f"Release notes: {PUBLIC_RELEASE_URL}/{beta_tag}\n"
+        f"Checksums: {PUBLIC_DOWNLOAD_URL}/{beta_tag}/SHA256SUMS\n"
+        f"Install and uninstall guide: {PUBLIC_REPO_URL}/blob/{beta_tag}/docs/START-HERE.md\n"
         f"Exact source and build instructions: {PUBLIC_SOURCE_URL}/{beta_tag}\n\n"
         if beta_tag else ""
     )
-    return f"""Borno {label} (build {build}): unsigned beta for testing
+    return f"""{heading}: unsigned beta for testing
 
 {release}This .pkg is unsigned, and neither it nor its apps are notarized. The apps
 have local ad-hoc signatures. A downloaded copy can be blocked by macOS.
@@ -322,6 +336,13 @@ FIND BORNO GUIDE
 If Borno is already selected in the macOS Input menu, reopen that menu and
 choose Layout Guide… to view the layout reference in Borno’s panel.
 
+TRY NATIONAL VOWEL SHORTCUTS
+
+In the Guide, choose Layouts → National (Jatiya, vowel shortcuts).
+Press and release g, then press h for আ, d for ই, or Shift+d for ঈ.
+The original National (Jatiya, XKB) layout is unchanged. For use in other
+apps, select the new layout in Borno’s Typing layout menu.
+
 UNINSTALL
 
 1. Switch to ABC or another input source and quit Borno Guide.
@@ -332,9 +353,10 @@ UNINSTALL
    other input methods intact. If Borno still appears in the menu, save your
    work and sign out and back in.
 
-ROLL BACK INSTEAD: Switch to ABC, move the beta apps out, and restore your
-previous copies. Add Borno again if needed. The optional manual ZIP is not a
-way around macOS security warnings.
+ROLL BACK INSTEAD: Before restoring an older build, reselect National (Jatiya,
+XKB) if you were using the new vowel shortcut mode. Switch to ABC, move the
+beta apps out, and restore your previous copies. Add Borno again if needed.
+The optional manual ZIP is not a way around macOS security warnings.
 
 The apps include GPL 3.0 and third-party notices under Contents/Resources/Notices.
 Package structure, the two installer choices, and unpacked app bytes are
@@ -398,8 +420,7 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
         run("ditto", native / "previews", result / "previews")
         (payload / "START-HERE.md").write_text(install_note(version, build_number, beta_tag),
                                               encoding="utf-8")
-        if beta_tag is None and (version, build_number) == ("0.4.2", "14"):
-            shutil.copyfile(ROOT / "docs/TEST-NATIONAL-VOWELS.md", payload / "TEST-NATIONAL-VOWELS.md")
+        shutil.copyfile(ROOT / "docs/NATIONAL-VOWELS.md", payload / "NATIONAL-VOWELS.md")
         verify_apps(payload, (version, build_number))
         needles = markers([ROOT, native, scratch])
         manifest = inventory(payload, needles)
@@ -444,7 +465,8 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
             installer = result / (beta_name + ".pkg")
             print("Building and reading the unsigned home-only beta package; not installing…", flush=True)
             package_work = scratch / "package"
-            recovered = build_beta(installer, extract / payload_name, package_work, version, build_number)
+            recovered = build_beta(installer, extract / payload_name, package_work, version,
+                                   build_number, beta_tag)
             exact_apps = {key: digest for key, digest in manifest.items()
                           if PurePosixPath(key).parts[0] in BUNDLES}
             if inventory(recovered, needles) != exact_apps:

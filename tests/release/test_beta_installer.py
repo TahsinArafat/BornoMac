@@ -13,8 +13,8 @@ from beta_installer import (
 VERSION, BUILD = "0.4.1", "10"
 
 
-def product_fixture():
-    result = distribution(VERSION, BUILD)
+def product_fixture(version=VERSION, build=BUILD, beta_tag=None):
+    result = distribution(version, build, beta_tag)
     for node in result.findall("pkg-ref"):
         node.text = "#" + node.text
         node.set("installKBytes", "120")
@@ -22,9 +22,9 @@ def product_fixture():
         ref = ET.SubElement(result, "pkg-ref", {"id": part.identifier})
         ET.SubElement(ET.SubElement(ref, "bundle-version"), "bundle", {
             "id": part.bundle_id, "path": part.app,
-            "CFBundleShortVersionString": VERSION, "CFBundleVersion": BUILD,
+            "CFBundleShortVersionString": version, "CFBundleVersion": build,
         })
-    ET.SubElement(result, "product", {"id": PRODUCT_ID, "version": f"{VERSION}.{BUILD}"})
+    ET.SubElement(result, "product", {"id": PRODUCT_ID, "version": f"{version}.{build}"})
     return result
 
 
@@ -133,6 +133,26 @@ class BetaInstallerTests(unittest.TestCase):
         self.assertIn("~/Library/Input Methods/", ui["Welcome.html"])
         self.assertIn("~/Applications/", ui["Conclusion.html"])
         self.assertIn("does not sign you out", ui["Conclusion.html"])
+
+    def test_public_beta_identifies_exact_release_in_installer(self):
+        version, build, tag = "0.4.2", "14", "v0.4.2-beta.2"
+        actual = product_fixture(version, build, tag)
+        verify_distribution(actual, version, build, tag)
+        self.assertEqual(actual.findtext("title"),
+                         "Borno 0.4.2 beta 2 (build 14) • Unsigned Beta")
+        with self.assertRaises(BetaInstallerError):
+            verify_distribution(actual, version, build, "v0.4.2-beta.1")
+        with self.assertRaises(BetaInstallerError):
+            installer_resources(version, build, "v0.4.1-beta.2")
+        resources = installer_resources(version, build, tag)
+        self.assertIn("<h1>Borno 0.4.2 beta 2 (build 14)</h1>", resources["Welcome.html"])
+        repo = "https://github.com/TahsinArafat/BornoMac"
+        for page in resources.values():
+            self.assertIn(f"{repo}/releases/tag/{tag}", page)
+            self.assertIn(f"{repo}/blob/{tag}/docs/START-HERE.md", page)
+            self.assertIn(f"{repo}/tree/{tag}", page)
+            self.assertNotIn("Unsigned, unnotarized local beta", page)
+        self.assertIn("National (Jatiya, vowel shortcuts)", resources["Conclusion.html"])
 
     def test_guide_location_is_visibly_distinct_and_independent(self):
         self.assertEqual(distribution(VERSION, BUILD).find("choice[@id='guide']").get("title"),

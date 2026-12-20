@@ -94,16 +94,21 @@ class PrivacyAndArchiveTests(unittest.TestCase):
                                     image, archive, markers([]))
 
     def test_only_public_notes_link_to_their_exact_beta_release(self):
-        tag = public_beta_tag("0.4.1", "2")
-        url = "https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.1-beta.2"
+        tag = public_beta_tag("0.4.2", "2")
+        repo = "https://github.com/TahsinArafat/BornoMac"
+        self.assertEqual(public_asset_base(tag, "14"), "Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED")
         for note in (install_note, installer_note):
             with self.subTest(note=note.__name__):
-                public = note("0.4.1", "11", tag)
-                self.assertIn("0.4.1-beta.2", public.splitlines()[0])
-                self.assertIn("(build 11)", public.splitlines()[0])
-                self.assertIn(url, public.splitlines()[2])
-                self.assertIn("https://github.com/TahsinArafat/BornoMac/tree/" + tag, public)
-                self.assertNotIn("https://", note("0.4.1", "11"))
+                public = note("0.4.2", "14", tag)
+                self.assertIn("0.4.2 beta 2 (build 14)", public.splitlines()[0])
+                self.assertIn(f"{repo}/releases/tag/{tag}", public.splitlines()[2])
+                self.assertIn(f"{repo}/releases/download/{tag}/SHA256SUMS", public)
+                self.assertIn(f"{repo}/tree/{tag}", public)
+                self.assertIn("National (Jatiya, vowel shortcuts)", public)
+                self.assertIn("National (Jatiya, XKB)", public)
+                self.assertNotIn("https://", note("0.4.2", "14"))
+        self.assertIn("[shortcut table](NATIONAL-VOWELS.md)", install_note("0.4.2", "14", tag))
+        self.assertIn(f"{repo}/blob/{tag}/docs/START-HERE.md", installer_note("0.4.2", "14", tag))
 
     def test_both_downloads_explain_guide_path_and_retained_uninstall(self):
         for note in (install_note("0.4.1", "10"), installer_note("0.4.1", "10")):

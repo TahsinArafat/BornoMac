@@ -9,14 +9,14 @@ Borno targets Apple Silicon Macs on **macOS 13 or later**. The two apps do diffe
 
 ## Download or build
 
-[Borno 0.4.2 beta 1 (build 13)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.1) has two downloads:
+[Borno 0.4.2 beta 2 (build 14)](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.2) has two downloads:
 
-- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
-- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
+- [Installer DMG](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED.dmg) contains the unsigned package and instructions.
+- [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-MANUAL.zip) contains both apps for manual copying.
 
 If those downloads aren’t listed, use a local build from the [README](../README.md#build-locally). Do not use GitHub’s **Source code** ZIP as an installer; it doesn’t contain runnable apps.
 
-Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
+Keep [SHA256SUMS](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/SHA256SUMS) with the downloads. In Terminal, run `shasum -a 256 -c SHA256SUMS` in the folder containing both files. If you downloaded just one file, run `shasum -a 256` followed by that filename and compare with its entry.
 
 **The beta is unsigned and unnotarized.** The two apps have local ad-hoc signatures. macOS may block a transferred copy. If it does, stop and use a build made locally from source; don’t disable Gatekeeper, remove quarantine, or grant extra permissions. Manual copying is a different installation route, not a way around macOS security.
 
@@ -48,6 +48,8 @@ If you kept the Guide elsewhere after extracting the manual ZIP, open it from th
 2. Choose **Borno** from the macOS input menu in the menu bar. If the menu is hidden, open the same **Text Input → Edit** screen and turn on **Show Input menu in menu bar**. See [Apple’s Input menu instructions](https://support.apple.com/guide/mac-help/mchlp1015/mac).
 3. Reopen the menu and choose **Typing layout**. Start with **Borno Phonetic** if you’re not sure. In a blank TextEdit document, type `ami bangla` and press Space. Expect **আমি বাংলা**.
 
+For the optional Jatiya vowel shortcuts, choose **National (Jatiya, vowel shortcuts)** instead. Press and release **g**, then press **h** for **আ**. The **National (Jatiya, XKB)** layout keeps its original behavior. [See the shortcut table](NATIONAL-VOWELS.md).
+
 If Borno isn’t listed after copying, save your work and sign out and back in before retrying. [Apple DTS notes that discovery can require a new login](https://developer.apple.com/forums/thread/775526).
 
 ## Practice without changing the keyboard
@@ -55,7 +57,7 @@ If Borno isn’t listed after copying, save your work and sign out and back in b
 Open **Borno Guide.app**. In **Overview**, choose **Try a sample** to preview **আমি বাংলা** with the Borno engine, or **Browse layouts** to pick another layout. **Set Up** explains installation, activation, and removal.
 
 - For **Borno, Avro, or Khipro**, click a word, vowel, or consonant example. To enter your own Roman keys in the practice field, select **ABC** in macOS first.
-- For **Jatiya and Probhat**, click the practice field and type on your physical keyboard. Hold **Shift** or **Right Option** to reach other characters, or choose a modifier layer and click keys on the map.
+- For **Jatiya and Probhat**, click the practice field and type on your physical keyboard. Hold **Shift** or **Right Option** to reach other characters, or choose a modifier layer and click keys on the map. Select the separate **National (Jatiya, vowel shortcuts)** layout to practice the two-key vowels.
 - To open the same reference from the installed keyboard, choose **Layout Guide…** in Borno’s input menu or Preferences. These options do not exist in the older 0.4.0 RC1 build.
 
 The Guide’s layout picker changes only what you see in that window. It does not change the installed layout or test that other apps route your keystrokes to Borno.
@@ -76,7 +78,7 @@ To turn all suggestions off, open **Borno Preferences…** from Borno’s input 
 2. Move the existing **Borno.app** and, if you plan to replace it, **Borno Guide.app** to a backup folder outside their installed locations. Keep old keyboard copies outside both the user and system Input Methods folders.
 3. Install the new copies using the appropriate steps above. If macOS still runs the old version, save your work and sign out and back in. Test with a blank document before discarding your backup.
 
-To roll back, switch away from Borno, move the new apps out, and restore your backup to the original locations. Sign out and back in if macOS still loads the newer copy.
+To roll back from build 14 to an older build, first choose **National (Jatiya, XKB)** if you are using **National (Jatiya, vowel shortcuts)**. Then switch away from Borno, move the new apps out, and restore your backup to the original locations. Sign out and back in if macOS still loads the newer copy.
 
 ## Uninstall Borno
 

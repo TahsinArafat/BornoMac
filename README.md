@@ -2,9 +2,9 @@
 
 **Bangla typing on Apple Silicon Macs.** Write with Borno, Avro, or Khipro phonetics, or use the National and Probhat key maps. Borno works offline and keeps your spelling unless you choose a suggestion.
 
-[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/Borno-0.4.2-beta.1-build13-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.1) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
+[**Download for macOS (DMG)**](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED.dmg) · [Manual ZIP](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/Borno-0.4.2-beta.2-build14-macos-arm64-UNSIGNED-MANUAL.zip) · [Release notes](https://github.com/TahsinArafat/BornoMac/releases/tag/v0.4.2-beta.2) · [All releases](https://github.com/TahsinArafat/BornoMac/releases)
 
-**0.4.2 beta 1 (build 13)** · **macOS 13 or later** · **Apple Silicon only**
+**0.4.2 beta 2 (build 14)** · **macOS 13 or later** · **Apple Silicon only**
 
 [Install](#install-borno) · [Practice in the Guide](#try-it-in-60-seconds) · [Typing layouts](#select-a-layout-and-type) · [Uninstall](#uninstall-borno)
 
@@ -23,7 +23,7 @@
 2. **Enable the input source.** Go to **System Settings → Keyboard → Text Input → Edit → + → Bengali**, then add **Borno**. If it is not listed, save your work, sign out and back in, and try again.
 3. **Select Borno** in the macOS input menu. Open a blank document and try `ami bangla` in **Borno Phonetic**. Press Space to commit **আমি বাংলা**.
 
-[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.1/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
+[Full installation guide](docs/START-HERE.md#install-borno) · [Verify downloads](https://github.com/TahsinArafat/BornoMac/releases/download/v0.4.2-beta.2/SHA256SUMS) · [Update or roll back](docs/START-HERE.md#update-or-roll-back)
 
 GitHub’s **Source code** ZIP does not contain runnable apps. Intel Macs are not supported by this build.
 
@@ -37,9 +37,14 @@ Choose **Try a sample**, or choose **Layouts** to see a different key map. For p
 
 Click in the Guide’s practice field and type with the physical keyboard, or click the on-screen keycaps. Hold **Shift** or **Right Option** while typing; the modifier tabs change the on-screen keys. Try `f h Shift–Q Shift–V h` in National or `b a Shift–L l a` in Probhat to type **বাংলা**.
 
-<img src="docs/media/borno-fixed-practice-development.png" alt="Borno Guide build 11 shows the National Jatiya key map and the word বাংলা typed into its local practice field." width="860">
+Choose **National (Jatiya, vowel shortcuts)** to try the optional shortcuts: press and release **g**, then press **h**, **d**, or **Shift+d** for **আ**, **ই**, or **ঈ**. [See all nine shortcuts](docs/NATIONAL-VOWELS.md).
 
-*National practice in beta 2 (build 11), captured in the Guide’s own editor. This is not a test of typing in another app.*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/borno-national-vowels-dark.png">
+  <img src="docs/media/borno-national-vowels-light.png" alt="Borno Guide showing the National vowel-shortcut layout. The practice field contains আ ই ঈ, and the practice instructions list keys for each of those vowels." width="744">
+</picture>
+
+*Beta 2’s optional vowel shortcuts, captured in the Guide’s own practice field.*
 
 ## Select a layout and type
 
@@ -51,12 +56,13 @@ Select **Borno** in the menu bar, reopen the input menu, then choose **Typing la
 | **Avro Phonetic** | `ngO` → ঙ্গো |
 | **Khipro Classic** | `baxla` → বাংলা |
 | **National (Jatiya, XKB)** | Physical `fhQVh` → বাংলা |
+| **National (Jatiya, vowel shortcuts)** | Press **g**, then **h** → আ |
 | **Probhat (XKB)** | Physical `baLla` → বাংলা |
 | **Latin pass-through** | Plain typing and shortcuts are handled by macOS. |
 
 In the physical-key examples, an uppercase key means hold **Shift**. National and Probhat are specific XKB variants, not every layout sold or published under those names. See the [layout reference](LAYOUTS.md) for their exact mappings.
 
-The [local build 14 test](docs/TEST-NATIONAL-VOWELS.md) adds a separate **National (Jatiya, vowel shortcuts)** mode. It is not in the published beta linked above.
+The [National vowel shortcut mode](docs/NATIONAL-VOWELS.md) is separate and opt-in. Your saved National (XKB) selection stays as it is.
 
 ## Suggestions are your choice
 

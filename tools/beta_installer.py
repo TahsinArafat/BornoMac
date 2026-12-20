@@ -16,6 +16,7 @@ PRODUCT_ID = "org.borno.installer.local-beta"
 HOME_DOMAIN = "CurrentUserHomeDirectory"
 MINIMUM_OS = "13.0"
 RESOURCES = {"Welcome.html": "welcome", "Conclusion.html": "conclusion"}
+PUBLIC_REPO_URL = "https://github.com/TahsinArafat/BornoMac"
 
 
 class BetaInstallerError(Exception):
@@ -67,9 +68,19 @@ def native(*command: str | Path, status: int = 0) -> bytes:
     return proc.stdout
 
 
-def distribution(version: str, build: str) -> ET.Element:
+def release_heading(version: str, build: str, beta_tag: str | None = None) -> str:
+    if beta_tag is not None:
+        match = re.fullmatch(rf"v{re.escape(version)}-beta\.([1-9][0-9]{{0,2}})", beta_tag)
+        if not match:
+            raise BetaInstallerError("public beta tag does not match the bundle version")
+        version = f"{version} beta {match[1]}"
+    return f"Borno {version} (build {build})"
+
+
+def distribution(version: str, build: str, beta_tag: str | None = None) -> ET.Element:
     product = ET.Element("installer-gui-script", {"minSpecVersion": "2"})
-    ET.SubElement(product, "title").text = f"Borno {version} (build {build}) • Unsigned Local Beta"
+    warning = "Unsigned Beta" if beta_tag else "Unsigned Local Beta"
+    ET.SubElement(product, "title").text = f"{release_heading(version, build, beta_tag)} • {warning}"
     ET.SubElement(product, "options", {
         "customize": "never", "hostArchitectures": "arm64",
         "allow-external-scripts": "false", "require-scripts": "false",
@@ -101,7 +112,17 @@ def distribution(version: str, build: str) -> ET.Element:
     return product
 
 
-def installer_resources(version: str, build: str) -> dict[str, str]:
+def installer_resources(version: str, build: str,
+                        beta_tag: str | None = None) -> dict[str, str]:
+    heading = release_heading(version, build, beta_tag)
+    channel = "beta" if beta_tag else "local beta"
+    links = (
+        f'<p><a href="{PUBLIC_REPO_URL}/releases/tag/{beta_tag}">Release notes</a>'
+        f' · <a href="{PUBLIC_REPO_URL}/blob/{beta_tag}/docs/START-HERE.md">Install and uninstall guide</a>'
+        f' · <a href="{PUBLIC_REPO_URL}/tree/{beta_tag}">Exact source and build instructions</a></p>'
+        if beta_tag else ""
+    )
+
     def page(title: str, body: str) -> str:
         return (f'<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
                 f"<title>{title}</title>"
@@ -111,8 +132,8 @@ def installer_resources(version: str, build: str) -> dict[str, str]:
 
     return {
         "Welcome.html": page(
-            f"Borno {version} (build {build})",
-            "<p><strong>Unsigned, unnotarized local beta.</strong> Apple Silicon, macOS 13 or later.</p>"
+            heading,
+            f"<p><strong>Unsigned, unnotarized {channel}.</strong> Apple Silicon, macOS 13 or later.</p>"
             "<p>This installer copies two apps into your home folder. It does not enable or select "
             "the keyboard.</p>"
             "<ul><li><strong>Borno</strong> (keyboard): <code>~/Library/Input Methods/</code></li>"
@@ -121,7 +142,7 @@ def installer_resources(version: str, build: str) -> dict[str, str]:
             "<p>The final screen shows how to open the Guide without enabling the keyboard.</p>"
             "<p>Before updating, switch to another input source and keep your working "
             "Borno.app and Guide (if installed) backed up outside their install folders.</p>"
-            "<p>If macOS blocks this test package, stop. Do not turn off macOS security protections.</p>",
+            "<p>If macOS blocks this test package, stop. Do not turn off macOS security protections.</p>" + links,
         ),
         "Conclusion.html": page(
             "Open Borno Guide",
@@ -136,7 +157,12 @@ def installer_resources(version: str, build: str) -> dict[str, str]:
             "retrying. The installer does not sign you out.</p>"
             "<p>Once Borno is selected in the macOS Input menu, reopen the menu and choose "
             "<strong>Layout Guide…</strong> to view the layout reference in Borno’s panel.</p>"
-            "<p>To roll back, switch to another input source before restoring your own backup.</p>",
+            "<h2>Try the National vowel shortcuts</h2>"
+            "<p>In Borno Guide, open <strong>Layouts → National (Jatiya, vowel shortcuts)</strong>. "
+            "Press and release <strong>g</strong>, then press <strong>h</strong> for <strong>আ</strong>. "
+            "The original National (Jatiya, XKB) layout is unchanged.</p>"
+            "<p>Before rolling back to an older Borno, reselect National (Jatiya, XKB) if you chose "
+            "the new mode. Switch to another input source before restoring your backup.</p>" + links,
         ),
     }
 
@@ -155,8 +181,9 @@ def shape(node: ET.Element) -> tuple:
     return (node.tag, node.attrib, (node.text or "").strip(), tuple(map(shape, node)))
 
 
-def verify_distribution(actual: ET.Element, version: str, build: str):
-    expected = distribution(version, build)
+def verify_distribution(actual: ET.Element, version: str, build: str,
+                        beta_tag: str | None = None):
+    expected = distribution(version, build, beta_tag)
     allowed = ("pkg-ref", "product")
     if (actual.tag != expected.tag or actual.attrib != expected.attrib
             or [shape(x) for x in actual if x.tag not in allowed]
@@ -256,17 +283,19 @@ def verify_bom(entries: list[str], paths: set[str]):
         raise BetaInstallerError("unexpected paths in the package bill of materials")
 
 
-def build_beta(archive: Path, apps: Path, scratch: Path, version: str, build: str) -> Path:
+def build_beta(archive: Path, apps: Path, scratch: Path, version: str, build: str,
+               beta_tag: str | None = None) -> Path:
     scratch.mkdir()
     parts = scratch / "components"
     resources = scratch / "resources"
     parts.mkdir()
     resources.mkdir()
-    texts = installer_resources(version, build)
+    texts = installer_resources(version, build, beta_tag)
     for filename, body in texts.items():
         (resources / filename).write_text(body, encoding="utf-8")
     dist = scratch / "Distribution.xml"
-    ET.ElementTree(distribution(version, build)).write(dist, encoding="utf-8", xml_declaration=True)
+    ET.ElementTree(distribution(version, build, beta_tag)).write(
+        dist, encoding="utf-8", xml_declaration=True)
     for part in COMPONENTS:
         root = scratch / part.choice
         shutil.copytree(apps / part.app, root / part.app)
@@ -294,7 +323,7 @@ def build_beta(archive: Path, apps: Path, scratch: Path, version: str, build: st
     if {x.name for x in expanded.iterdir()} != {"Resources", "Distribution",
                                                *(p.package for p in COMPONENTS)}:
         raise BetaInstallerError("unexpected package plug-in, script, or resource")
-    verify_distribution(xml(expanded / "Distribution"), version, build)
+    verify_distribution(xml(expanded / "Distribution"), version, build, beta_tag)
     if {x.name for x in (expanded / "Resources").iterdir()} != set(texts):
         raise BetaInstallerError("unexpected Installer UI resources")
     for filename, body in texts.items():

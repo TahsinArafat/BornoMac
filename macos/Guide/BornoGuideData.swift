@@ -14,7 +14,8 @@ enum BornoGuideData {
     static let inputLimit = 96
 
     static func fixedKeys(for layout: BornoLayout, layer: Int) -> [[(key: String, output: String?)]] {
-        guard layout.isFixed, layers.indices.contains(layer), let bridge = BornoBridge(layout: layout)
+        guard layout.isFixed, layers.indices.contains(layer),
+              let bridge = BornoBridge(layout: layout.keycapLayout)
         else { return [] }
         return ansiRows.map { row in
             row.utf8.map { key in
@@ -129,6 +130,7 @@ enum BornoGuideData {
         case .avro: "Avro Phonetic · classic phonetic rules, no Windows dictionary"
         case .khiproClassic: "Khipro Classic · pinned desktop m17n rules, not Khipro Dark"
         case .national: "National (Jatiya) · XKB 2.48 via Debian 2.48-2; not BDS 1738:2018"
+        case .nationalVowels: "Jatiya XKB keys + nine vowel shortcuts from the BCC 2006 guide"
         case .probhat: "Probhat · XKB 2.48 via Debian 2.48-2; not the Codepotro variant"
         case .latin: "Latin pass-through · the host supplies the actual text"
         }

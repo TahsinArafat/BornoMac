@@ -150,6 +150,7 @@ final class BornoInputController: IMKInputController {
         let options: [(BornoLayout, Selector)] = [
             (.borno, #selector(pickBorno(_:))), (.avro, #selector(pickAvro(_:))),
             (.khiproClassic, #selector(pickKhipro(_:))), (.national, #selector(pickNational(_:))),
+            (.nationalVowels, #selector(pickNationalVowels(_:))),
             (.probhat, #selector(pickProbhat(_:))), (.latin, #selector(pickLatin(_:))),
         ]
         for (profile, action) in options {
@@ -193,6 +194,7 @@ final class BornoInputController: IMKInputController {
     @objc private func pickAvro(_ sender: Any?) { chooseLayout(.avro) }
     @objc private func pickKhipro(_ sender: Any?) { chooseLayout(.khiproClassic) }
     @objc private func pickNational(_ sender: Any?) { chooseLayout(.national) }
+    @objc private func pickNationalVowels(_ sender: Any?) { chooseLayout(.nationalVowels) }
     @objc private func pickProbhat(_ sender: Any?) { chooseLayout(.probhat) }
     @objc private func pickLatin(_ sender: Any?) { chooseLayout(.latin) }
 
@@ -436,7 +438,8 @@ final class BornoInputController: IMKInputController {
     func candidateSource(for stamp: BornoCandidateStamp) -> BornoCandidateInput? {
         if secureInput() { trace.stop(.captureStoppedSecure); return nil }
         let settings = preferences.snapshot
-        guard settings.suggestions, settings.layout == activeLayout, settings.generation == stamp.settings,
+        guard !activeLayout.isFixed, settings.suggestions, settings.layout == activeLayout,
+              settings.generation == stamp.settings,
               !inHostTransaction, state == .active, clientObject != nil,
               candidateSession == stamp.session, epoch == stamp.activation, let bridge,
               let draft, draft.revision == stamp.composition, Self.canPreview(draft.text)
@@ -553,6 +556,13 @@ final class BornoInputController: IMKInputController {
         let modifiers = event.modifierFlags
         if !modifiers.intersection([.command, .control, .function]).isEmpty { return .finalize }
         if activeLayout.isFixed {
+            if activeLayout == .nationalVowels && modifiers.intersection([.option, .shift]).isEmpty {
+                switch event.keyCode {
+                case UInt16(kVK_Delete): return .backspace
+                case UInt16(kVK_Escape): return .escape
+                default: break // Remaining controls finalize and still reach the host.
+                }
+            }
             if !modifiers.contains(.option) && server()?.lastKeyEventWasDeadKey() == true { return .finalize }
             guard let stroke = BornoPhysicalKey.stroke(for: event) else { return .finalize }
             return .physical(stroke.key, stroke.layer)
@@ -679,7 +689,8 @@ final class BornoInputController: IMKInputController {
             // Never query geometry or run a lookup inside this host callback.
             let settings = preferences.snapshot
             if isOwner(object, epoch: expectedEpoch), draft?.revision == edit.revision,
-               settings.suggestions, settings.layout == activeLayout, Self.canPreview(edit.text) {
+               !activeLayout.isFixed, settings.suggestions, settings.layout == activeLayout,
+               Self.canPreview(edit.text) {
                 let sameAnchor = before?.anchor != nil && before?.anchor == anchor && before?.text.isEmpty == false
                 candidates.schedule(for: self, snapshot: BornoCandidateStamp(
                     session: candidateSession, activation: expectedEpoch, composition: edit.revision,

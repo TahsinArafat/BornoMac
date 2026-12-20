@@ -89,6 +89,89 @@ for layout in [BornoLayout.national, .probhat] {
     }
 }
 
+do {
+    let window = BornoGuideWindows.standalone()
+    let guide = window.contentView as! BornoGuideView
+    let layout = BornoLayout.nationalVowels
+    func clickPhysical(_ char: String, layer: Int = 0) {
+        guide.testSelect(layout, level: layer)
+        let index = BornoGuideData.ansiRows.joined().firstIndex(of: Character(char))!
+        let keys = BornoGuideData.ansiRows.joined()
+        guide.testTiles[keys.distance(from: keys.startIndex, to: index)].performClick(nil)
+    }
+    let samples: [(String, String)] = [("gh", "আ"), ("gd", "ই"), ("gD", "ঈ"), ("gs", "উ"),
+                                       ("gS", "ঊ"), ("ga", "ঋ"), ("gc", "এ"), ("gC", "ঐ"), ("gx", "ও")]
+    for (sample, output) in samples {
+        guide.testSelect(layout)
+        guide.testClear()
+        focusFixed(window, guide)
+        typePhysical(window, "g")
+        check(guide.testResult == "্" && guide.testFixedEditor.hasMarkedText(),
+              "a physical g in Guide is a bounded, owned AppKit mark")
+        typePhysical(window, String(sample.last!))
+        check(guide.testResult == output && !guide.testFixedEditor.hasMarkedText(),
+              "actual Guide keyboard events match native shortcut conversion")
+        guide.testClear()
+        clickPhysical("g")
+        let second = String(sample.last!)
+        clickPhysical(second.lowercased(), layer: second == second.uppercased() ? 1 : 0)
+        check(guide.testResult == output && !guide.testFixedEditor.hasMarkedText(),
+              "actual Guide keycaps use the same reducer, including Shift sequences")
+    }
+    guide.testSelect(layout)
+    guide.testClear()
+    typePhysical(window, "g")
+    clickPhysical("h")
+    check(guide.testResult == "আ", "one sequence can mix physical g with a clicked Guide key")
+    guide.testClear()
+    typePhysical(window, "g")
+    check(window.makeFirstResponder(guide.testModifierControl), "exercise real responder change to layer control")
+    clickPhysical("d", layer: 1)
+    check(guide.testResult == "ঈ", "moving focus to the same Guide’s modifier control keeps the owned prefix")
+    guide.testClear()
+    typePhysical(window, "gX")
+    check(guide.testResult == "্ৌ", "unlisted g + Shift-X stays literal")
+    guide.testClear()
+    typePhysical(window, "jgk")
+    check(guide.testResult == "ক্ত", "Guide preserves the ordinary conjunct")
+    guide.testClear()
+    typePhysical(window, "g")
+    sendKey(window, UInt16(kVK_Delete), text: "\u{7f}")
+    check(guide.testResult.isEmpty && !guide.testFixedEditor.hasMarkedText(), "Backspace cancels pending g")
+    typePhysical(window, "g")
+    sendKey(window, UInt16(kVK_Escape), text: "\u{1b}")
+    check(guide.testResult.isEmpty && window.firstResponder === guide.testFixedEditor,
+          "the first Escape cancels without leaving practice")
+    typePhysical(window, "g")
+    sendKey(window, UInt16(kVK_Space), text: " ")
+    typePhysical(window, "h")
+    check(guide.testResult == "্ া", "space flushes g and survives once in the practice field")
+    guide.testClear()
+    typePhysical(window, "g")
+    guide.testNavigate(.setup)
+    guide.testNavigate(.layouts)
+    focusFixed(window, guide)
+    typePhysical(window, "h")
+    check(guide.testResult == "্া", "leaving the page finalizes g only in the old practice field")
+    guide.testClear()
+    typePhysical(window, "g")
+    guide.testClear()
+    typePhysical(window, "h")
+    check(guide.testResult == "া", "Clear revokes the prefix as well as text")
+    guide.testClear()
+    typePhysical(window, "g")
+    guide.testSelect(.national)
+    focusFixed(window, guide)
+    typePhysical(window, "gh")
+    check(guide.testResult == "্া", "switching practice mode clears pending input and leaves exact XKB unchanged")
+    for layer in 0..<4 {
+        let expected = BornoGuideData.fixedKeys(for: .national, layer: layer).flatMap { $0 }.map(\.output)
+        let actual = BornoGuideData.fixedKeys(for: .nationalVowels, layer: layer).flatMap { $0 }.map(\.output)
+        check(actual == expected && actual.count == 47, "stateful mode's keycap map stays the pure XKB projection")
+    }
+    check(!window.isVisible, "National shortcut practice verification does not open a user window")
+}
+
 for (layout, key, layer, answer) in [
     (BornoLayout.national, "4", 2, "৳"), (.probhat, "r", 2, "₹"),
     (.probhat, ".", 2, "\u{09BC}"), (.probhat, "4", 2, "৷"),

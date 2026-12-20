@@ -398,6 +398,8 @@ def build_preflight(*, allow_dirty: bool, dmg: bool, pkg: bool = False,
         run("ditto", native / "previews", result / "previews")
         (payload / "START-HERE.md").write_text(install_note(version, build_number, beta_tag),
                                               encoding="utf-8")
+        if beta_tag is None and (version, build_number) == ("0.4.2", "14"):
+            shutil.copyfile(ROOT / "docs/TEST-NATIONAL-VOWELS.md", payload / "TEST-NATIONAL-VOWELS.md")
         verify_apps(payload, (version, build_number))
         needles = markers([ROOT, native, scratch])
         manifest = inventory(payload, needles)

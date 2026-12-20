@@ -56,6 +56,8 @@ Select **Borno** in the menu bar, reopen the input menu, then choose **Typing la
 
 In the physical-key examples, an uppercase key means hold **Shift**. National and Probhat are specific XKB variants, not every layout sold or published under those names. See the [layout reference](LAYOUTS.md) for their exact mappings.
 
+The [local build 14 test](docs/TEST-NATIONAL-VOWELS.md) adds a separate **National (Jatiya, vowel shortcuts)** mode. It is not in the published beta linked above.
+
 ## Suggestions are your choice
 
 In **Borno Phonetic**, type `matrrivasha`: the first **Preview** row stays **মাতৃভাশা** while **মাতৃভাষা** appears below it. **Space** keeps what you typed. To insert an alternative, click it or select it with the arrows and press **Return**.

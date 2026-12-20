@@ -5,6 +5,7 @@ enum BornoLayout: UInt32, CaseIterable {
     case avro = 2
     case khiproClassic = 3
     case national = 4
+    case nationalVowels = 7
     case probhat = 5
     case latin = 6
 
@@ -14,6 +15,7 @@ enum BornoLayout: UInt32, CaseIterable {
         case .avro: "Avro Phonetic"
         case .khiproClassic: "Khipro Classic"
         case .national: "National (Jatiya, XKB)"
+        case .nationalVowels: "National (Jatiya, vowel shortcuts)"
         case .probhat: "Probhat (XKB)"
         case .latin: "Latin · macOS pass-through"
         }
@@ -25,12 +27,16 @@ enum BornoLayout: UInt32, CaseIterable {
         case .avro: "Type ami for আমি. Classic Avro phonetic behavior, not Windows autocorrect."
         case .khiproClassic: "Type baxla for বাংলা. The desktop Classic layout."
         case .national: "The XKB Jatiya positions, not BDS 2018. Right Option accesses extra characters."
+        case .nationalVowels: "Same Jatiya keys. Press g, then h, d, or Shift-D for independent vowels."
         case .probhat: "The XKB Probhat positions. Right Option accesses extra characters."
         case .latin: "The current macOS keyboard handles text, modifiers, and shortcuts."
         }
     }
 
-    var isFixed: Bool { self == .national || self == .probhat }
+    var isFixed: Bool { self == .national || self == .nationalVowels || self == .probhat }
+
+    // In the Guide the keycaps show the positional layer, not editor state.
+    var keycapLayout: BornoLayout { self == .nationalVowels ? .national : self }
 }
 
 

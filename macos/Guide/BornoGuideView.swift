@@ -1,4 +1,5 @@
 import AppKit
+import BornoFFI
 import Carbon
 
 private final class GuidePage: NSView {
@@ -77,6 +78,11 @@ private final class GuideTile: NSButton {
 /// AppKit dispatches while this view is focused in the Guide window.
 private final class GuideFixedPracticeEditor: NSTextView {
     private var bridge: BornoBridge?
+    // This private editor can inspect only its own synthetic practice text.
+    // It never replaces a different mark or a user's new selection.
+    private var prefixRange: NSRange?
+    private var prefixHandoff = false
+    private var applyingGuideEdit = false
     private static let byteLimit = 512
 
     func configure(layout: BornoLayout) {
@@ -86,6 +92,7 @@ private final class GuideFixedPracticeEditor: NSTextView {
     }
 
     func clearPractice() {
+        resetPrefix()
         string = ""
         setSelectedRange(NSRange(location: 0, length: 0))
         breakUndoCoalescing()
@@ -106,19 +113,143 @@ private final class GuideFixedPracticeEditor: NSTextView {
         return true
     }
 
+    private func fitsPractice(_ value: String, in range: NSRange) -> Bool {
+        let current = string as NSString
+        return range.location <= current.length && range.length <= current.length - range.location
+            && value.utf8.prefix(Self.byteLimit + 1).count <= Self.byteLimit
+            && current.replacingCharacters(in: range, with: value).utf8.count <= Self.byteLimit
+    }
+
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        if let replacementString {
-            let current = string as NSString
-            guard affectedCharRange.location <= current.length,
-                  affectedCharRange.length <= current.length - affectedCharRange.location,
-                  replacementString.utf8.prefix(Self.byteLimit + 1).count <= Self.byteLimit,
-                  current.replacingCharacters(in: affectedCharRange, with: replacementString).utf8.count
-                    <= Self.byteLimit else { return false }
-        }
+        if let replacementString, !fitsPractice(replacementString, in: affectedCharRange) { return false }
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
 
+    private func containsPrefix(_ range: NSRange) -> Bool {
+        let current = string as NSString
+        return range.length == 1 && range.location < current.length
+            && current.substring(with: range) == "্"
+    }
+
+    private func belongsToPrefix(_ range: NSRange) -> Bool {
+        containsPrefix(range) && (hasMarkedText() ? markedRange() == range : prefixHandoff)
+    }
+
+    private func resetPrefix() {
+        let old = prefixRange
+        prefixRange = nil
+        prefixHandoff = false
+        _ = bridge?.step(.reset)
+        if let old, hasMarkedText(), markedRange() == old, containsPrefix(old) { unmarkText() }
+    }
+
+    @discardableResult
+    private func apply(_ key: BornoKey) -> Bool {
+        if let prefixRange {
+            let selected = selectedRange()
+            guard belongsToPrefix(prefixRange), selected.location >= prefixRange.location,
+                  selected.location <= NSMaxRange(prefixRange),
+                  selected.length <= NSMaxRange(prefixRange) - selected.location else {
+                // Close the old context; preserve its text and do not
+                // replace the new selection with any stale combined result.
+                resetPrefix()
+                return apply(key)
+            }
+        }
+        if prefixRange == nil && hasMarkedText() { return false }
+        guard let bridge, let edit = bridge.step(key) else { resetPrefix(); return false }
+        applyingGuideEdit = true
+        defer { applyingGuideEdit = false }
+        switch edit.operation {
+        case BORNO_EDIT_MARK:
+            let where_ = selectedRange()
+            guard edit.pending, edit.text == "্", fitsPractice(edit.text, in: where_) else {
+                resetPrefix()
+                return false
+            }
+            let length = edit.text.utf16.count
+            let styled = BornoGuideView.bengaliDisplay(edit.text, size: 22, weight: .regular, color: .labelColor)
+            setMarkedText(styled, selectedRange: NSRange(location: length, length: 0), replacementRange: where_)
+            let owned = NSRange(location: where_.location, length: length)
+            guard hasMarkedText(), markedRange() == owned, containsPrefix(owned) else {
+                // There was no prior foreign mark on entry. Retire any mark
+                // this call created before enabling future Guide typing.
+                if hasMarkedText() { unmarkText() }
+                resetPrefix()
+                return false
+            }
+            prefixRange = owned
+            prefixHandoff = false
+            scrollRangeToVisible(selectedRange())
+        case BORNO_EDIT_INSERT:
+            if let prefixRange {
+                guard fitsPractice(edit.text, in: prefixRange) else { resetPrefix(); return false }
+                self.prefixRange = nil
+                prefixHandoff = false
+                let styled = BornoGuideView.bengaliDisplay(edit.text, size: 22, weight: .regular, color: .labelColor)
+                insertText(styled, replacementRange: prefixRange)
+                scrollRangeToVisible(selectedRange())
+            } else {
+                _ = insertPractice(edit.text)
+            }
+        case BORNO_EDIT_CLEAR_MARK:
+            if let prefixRange {
+                self.prefixRange = nil
+                prefixHandoff = false
+                if hasMarkedText() {
+                    setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: prefixRange)
+                } else {
+                    _ = performValidatedReplacement(in: prefixRange, with: NSAttributedString(string: ""))
+                }
+            }
+        case BORNO_EDIT_NONE: break
+        default: resetPrefix(); return false
+        }
+        return edit.consumed
+    }
+
+    func practiceKey(_ key: UInt8, layer: UInt8) { _ = apply(.physical(key, layer)) }
+
+    func finishPracticePrefix() {
+        if prefixRange != nil { _ = apply(.finalize) }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        // A modifier selector or keycap may take focus but still acts on
+        // this one editor. If AppKit ends the mark as focus shifts, remember
+        // its exact span only within the same Guide window and caret.
+        let handling = applyingGuideEdit
+        if let prefixRange, hasMarkedText(), markedRange() == prefixRange, containsPrefix(prefixRange) {
+            prefixHandoff = true
+            applyingGuideEdit = true
+        }
+        defer { applyingGuideEdit = handling }
+        return super.resignFirstResponder()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow {
+            finishPracticePrefix()
+            if let old = window {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: old)
+            }
+            if let newWindow {
+                NotificationCenter.default.addObserver(self, selector: #selector(practiceWindowResigned(_:)),
+                                                       name: NSWindow.didResignKeyNotification, object: newWindow)
+            }
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    @objc private func practiceWindowResigned(_ notification: Notification) { finishPracticePrefix() }
+
+    override func mouseDown(with event: NSEvent) {
+        finishPracticePrefix()
+        super.mouseDown(with: event)
+    }
+
     override func didChangeText() {
+        if !applyingGuideEdit && prefixRange != nil { resetPrefix() }
         // Reapply one face per grapheme after edits so a joiner/vowel added
         // at a different keypress does not split an existing Bengali run.
         if let storage = textStorage, storage.length > 0 {
@@ -133,27 +264,34 @@ private final class GuideFixedPracticeEditor: NSTextView {
         needsDisplay = true
     }
 
-    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+    override func paste(_ sender: Any?) {
+        finishPracticePrefix()
+        pasteAsPlainText(sender)
+    }
 
     override func keyDown(with event: NSEvent) {
-        guard let bridge, window?.firstResponder === self else {
+        guard bridge != nil, window?.firstResponder === self else {
             super.keyDown(with: event)
             return
         }
         let flags = event.modifierFlags
-        if !flags.intersection([.command, .control]).isEmpty {
+        if !flags.intersection([.command, .control, .function]).isEmpty {
             // Do not take native shortcuts such as Copy, Undo, or Select All.
+            finishPracticePrefix()
             super.keyDown(with: event)
             return
         }
         if let stroke = BornoPhysicalKey.stroke(for: event) {
-            if let value = BornoGuideData.fixedOutput(bridge: bridge, key: stroke.key, layer: stroke.layer) {
-                insertPractice(value)
-            }
+            practiceKey(stroke.key, layer: stroke.layer)
             // An unmapped position has no practice output. Do not let the
             // currently selected OS input method re-interpret that key here.
             return
         }
+        if prefixRange != nil && flags.intersection([.option, .shift]).isEmpty {
+            if event.keyCode == UInt16(kVK_Delete), apply(.backspace) { return }
+            if event.keyCode == UInt16(kVK_Escape), apply(.escape) { return }
+        }
+        finishPracticePrefix()
         switch Int(event.keyCode) {
         case kVK_Tab:
             if flags.contains(.shift) { window?.selectPreviousKeyView(self) }
@@ -207,7 +345,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     private var selected: BornoLayout
     private var page: Page
     private var level = 0
-    private var keys: [String?] = []
+    private var keys: [(position: UInt8, layer: UInt8)?] = []
     private var examples: [BornoGuideExample] = []
     private let backdrop = NSBox()
     private let brandBackground = GuideCard(accent: true)
@@ -530,8 +668,9 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
     }
 
     func showPage(_ next: Page) {
-        if next != .layouts && window?.firstResponder === fixedEditor {
-            window?.makeFirstResponder(navigation)
+        if next != .layouts {
+            fixedEditor.finishPracticePrefix()
+            if window?.firstResponder === fixedEditor { window?.makeFirstResponder(navigation) }
         }
         page = next
         navigation.selectedSegment = next.rawValue
@@ -563,10 +702,15 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
             : (selected == .latin ? "Borno does not change the host’s text in this mode."
                 : "Click an example to try it. The next key can change the letters you see.")
         if selected.isFixed {
-            let example = selected == .national ? "f h Shift-Q Shift-V h" : "b a Shift-L l a"
+            let hint: String
+            if selected == .nationalVowels {
+                hint = "Type or click g then h → আ, g then d → ই, or g then Shift-D → ঈ."
+            } else {
+                let example = selected == .national ? "f h Shift-Q Shift-V h" : "b a Shift-L l a"
+                hint = "Type in the field or click keycaps. Try \(example) → বাংলা."
+            }
             practiceNote.attributedStringValue = Self.bengaliDisplay(
-                "Type in the field or click keycaps. Try \(example) → বাংলা.",
-                size: 12, weight: .regular, color: .secondaryLabelColor)
+                hint, size: 12, weight: .regular, color: .secondaryLabelColor)
         } else {
             practiceNote.stringValue = "Use ABC to type Roman keys here. The preview does not test the installed keyboard."
         }
@@ -629,7 +773,10 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
         examples = []
         if selected.isFixed {
             let mapped = BornoGuideData.fixedKeys(for: selected, layer: level).flatMap { $0 }
-            keys = mapped.map(\.output)
+            keys = mapped.map { cell in
+                guard cell.output != nil, let key = cell.key.utf8.first else { return nil }
+                return (key, UInt8(level))
+            }
             for (i, cell) in mapped.enumerated() {
                 let glyph = BornoGuideData.display(cell.output)
                 let size: CGFloat = glyph == "ZWNJ" || glyph == "ZWJ" ? 13 : 18
@@ -730,7 +877,7 @@ final class BornoGuideView: NSView, NSTextFieldDelegate {
 
     @objc private func tryKey(_ sender: NSButton) {
         guard selected.isFixed, keys.indices.contains(sender.tag), let value = keys[sender.tag] else { return }
-        fixedEditor.insertPractice(value)
+        fixedEditor.practiceKey(value.position, layer: value.layer)
     }
 
     @objc private func clearPractice(_ sender: Any?) {

@@ -1212,8 +1212,8 @@ do {
     check(menu.items[0].submenu === layouts && menu.items[1].title == "Borno Preferences…"
           && menu.items[2].title == "Layout Guide…" && menu.items[2].action != nil,
           "frequently used layout, preferences, and guide precede diagnostics")
-    check(layouts.items.count == 6 && layouts.items.filter { $0.state == .on }.map(\.title) == [BornoLayout.borno.title],
-          "exactly one checked mode, six distinct labels")
+    check(layouts.items.count == 7 && layouts.items.filter { $0.state == .on }.map(\.title) == [BornoLayout.borno.title],
+          "exactly one checked mode, seven distinct labels")
     let avro = layouts.item(withTitle: BornoLayout.avro.title)!
     check(NSApplication.shared.sendAction(avro.action!, to: old.controller, from: nil),
           "use the actual Avro input-menu action")
@@ -1271,12 +1271,131 @@ do {
 }
 
 do {
+    let pref = BornoPreferences.shared
+    defer { pref.setLayout(.borno); pref.setSuggestions(true); pref.setEmojiSuggestions(true) }
+    pref.setLayout(.national)
+    let menuRig = Rig("XKB default remains selected")
+    let submenu = menuRig.controller.menu()!.item(withTitle: "Typing layout")!.submenu!
+    let shortcut = submenu.item(withTitle: BornoLayout.nationalVowels.title)!
+    check(submenu.item(withTitle: BornoLayout.national.title)?.state == .on && shortcut.state == .off,
+          "an existing XKB preference does not opt in")
+    check(NSApplication.shared.sendAction(shortcut.action!, to: menuRig.controller, from: shortcut)
+          && pref.snapshot.layout == .nationalVowels, "actual menu action opts into alternate mode")
+    pref.setSuggestions(true)
+    pref.setEmojiSuggestions(true)
+    let g = UInt16(kVK_ANSI_G)
+    let h = UInt16(kVK_ANSI_H)
+    let d = UInt16(kVK_ANSI_D)
+    let right = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x40)
+    let fixtures: [(Int, NSEvent.ModifierFlags, String)] = [
+        (kVK_ANSI_H, [], "আ"), (kVK_ANSI_D, [], "ই"), (kVK_ANSI_D, .shift, "ঈ"),
+        (kVK_ANSI_S, [], "উ"), (kVK_ANSI_S, .shift, "ঊ"), (kVK_ANSI_A, [], "ঋ"),
+        (kVK_ANSI_C, [], "এ"), (kVK_ANSI_C, .shift, "ঐ"), (kVK_ANSI_X, [], "ও"),
+    ]
+    for (code, flags, expected) in fixtures {
+        let rig = Rig("National independent vowel", prefix: "🧪", suffix: "Z")
+        rig.client.candidateRect = syntheticCaret
+        check(rig.key("x", code: g) && rig.shown == "্" && rig.client.inserts == 0, "g queues one owned native mark")
+        check(rig.key("x", code: UInt16(code), mods: flags) && rig.shown.isEmpty,
+              "physical layer, not event text, consumes the vowel")
+        check(Array(rig.client.view.string.unicodeScalars) == Array(("🧪" + expected + "Z").unicodeScalars)
+              && rig.client.inserts == 1, "exactly one independent scalar, UTF-16 neighbors unchanged")
+    }
+    let prefixOnly = Rig("a pending hasanta must not show a suggestion panel")
+    prefixOnly.client.candidateRect = syntheticCaret
+    check(prefixOnly.key("g", code: g), "hasanta is marked")
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.08))
+    check(BornoCandidateService.shared.testSnapshot(for: prefixOnly.controller) == nil,
+          "National vowel shortcut never opens phonetic word, emoji, or memory suggestions")
+    for code in [backspace, esc] {
+        let rig = Rig("cancel only this prefix", prefix: "প🧪", suffix: "Z")
+        check(rig.key("g", code: g), "stage before cancel")
+        check(rig.key("x", code: code) && rig.client.view.string == "প🧪Z" && rig.client.inserts == 0,
+              "plain Backspace/Escape clears only g")
+        check(!rig.key("x", code: code), "second Backspace or Escape belongs to the host")
+    }
+    let delayed = Rig("deferred hasanta range", prefix: "🧪", suffix: "Z")
+    delayed.client.deferMarkReport = true
+    delayed.client.hideMarkReads = 1
+    check(delayed.key("g", code: g) && delayed.key("d", code: d, mods: .shift)
+          && delayed.client.view.string == "🧪ঈZ", "briefly delayed range still composes in the same caret")
+    let mapped = Rig("unchanged physical signs and conjunct")
+    for code in [UInt16(kVK_ANSI_J), g, UInt16(kVK_ANSI_K)] {
+        check(mapped.key("x", code: code), "valid conjunct input")
+    }
+    check(mapped.client.view.string == "ক্ত" && mapped.client.inserts == 2, "virama closes with the next consonant once")
+    check(mapped.key("x", code: g) && mapped.key("x", code: UInt16(kVK_ANSI_X), mods: .shift)
+          && mapped.client.view.string.hasSuffix("্ৌ"), "unlisted g + Shift-X remains literal, not an assumed shortcut")
+    check(mapped.key("x", code: h, mods: .shift) && mapped.key("x", code: UInt16(kVK_ANSI_X), mods: [.shift, right])
+          && mapped.key("x", code: g, mods: .shift) && mapped.key("x", code: g, mods: right)
+          && mapped.client.view.string.hasSuffix("অঔ।॥"), "direct vowels and both danda levels stay native")
+    check(mapped.key("x", code: g) && mapped.key("x", code: g, repeated: true)
+          && mapped.client.view.string.hasSuffix("্্") && mapped.shown.isEmpty, "auto-repeat does not lose or duplicate g")
+    for (code, modifiers) in [(UInt16(kVK_Space), NSEvent.ModifierFlags()), (enter, []),
+                             (UInt16(kVK_Tab), []), (UInt16(kVK_LeftArrow), []),
+                             (UInt16(kVK_ANSI_A), .command), (UInt16(kVK_ANSI_B), right)] {
+        let rig = Rig("boundary finalizes and forwards")
+        check(rig.key("g", code: g), "stage before boundary")
+        check(!rig.key("x", code: code, mods: modifiers) && rig.client.view.string == "্"
+              && rig.client.inserts == 1, "boundary commits the literal g exactly once and does not consume the event")
+        check(!rig.key("x", code: code, mods: modifiers) && rig.client.inserts == 1,
+              "a second boundary does not resurrect g")
+    }
+    let selected = Rig("selected range is not the pending mark", prefix: "🧪", suffix: "KEEP")
+    check(selected.key("g", code: g), "mark before unrelated selection")
+    selected.client.forcedSelectionRange = NSRange(location: 0, length: 2)
+    let oldSelected = selected.client.view.string
+    check(!selected.key("h", code: h) && selected.client.view.string == oldSelected
+          && selected.client.inserts == 0, "a moved selection cannot be replaced by a previous prefix")
+    let refused = Rig("refused native mark", prefix: "🧪", suffix: "Z")
+    refused.client.refuseMark = true
+    check(refused.key("g", code: g) && refused.client.inserts == 0, "host may decline a mark")
+    refused.client.forcedSelectionRange = NSRange(location: 0, length: 2)
+    check(!refused.key("h", code: h) && refused.client.view.string == "🧪Z",
+          "refused mark never guesses a replacement range")
+    let gated = Rig("secure transition drops prior prefix")
+    check(gated.key("g", code: g), "prefix before secure transition")
+    gated.controller.secureInput = { true }
+    check(!gated.key("h", code: h) && gated.client.inserts == 0 && gated.shown.isEmpty,
+          "secure key passes through without composing or writing")
+    gated.controller.secureInput = { false }
+    gated.client.view.unmarkText()
+    check(gated.key("h", code: h) && gated.client.view.string == "্া",
+          "returning from secure input does not reactivate old prefix")
+    let handoff = Rig("separate fields keep no shared prefix", frameworkClient: true)
+    let next = Client("different field", prefix: "🧪", suffix: "Z")
+    check(handoff.key("g", code: g), "stage in first field")
+    handoff.controller.deactivateServer(handoff.client)
+    handoff.controller.deactivateServer(handoff.client)
+    check(handoff.client.view.string == "্" && handoff.client.inserts == 1,
+          "deactivation finalizes only the still-owned old mark, once")
+    handoff.controller.testFrameworkBoundClient = next
+    handoff.controller.activateServer(next)
+    check(handoff.key("h", code: h, sentBy: next) && next.view.string == "🧪াZ",
+          "new field receives only its own dependent vowel, not the old prefix")
+    check(!handoff.key("d", code: d, sentBy: handoff.client) && handoff.client.inserts == 1,
+          "a stale event cannot reopen the old field")
+    let layoutSwitch = Rig("layout switch does not carry prefix")
+    check(layoutSwitch.key("g", code: g), "prefix before reverting to exact XKB")
+    pref.setLayout(.national)
+    check(layoutSwitch.key("h", code: h) && layoutSwitch.client.view.string == "্া"
+          && layoutSwitch.client.inserts == 2, "switch commits old g once; XKB stays stateless")
+    pref.setLayout(.nationalVowels)
+    check(layoutSwitch.key("h", code: h) && layoutSwitch.client.view.string == "্াা",
+          "reselecting the optional profile starts without a pending g")
+}
+
+do {
     let defaultsName = "org.borno.preferences.synthetic." + UUID().uuidString
     guard let defaults = UserDefaults(suiteName: defaultsName) else { fatalError("test preference suite") }
     defer { defaults.removePersistentDomain(forName: defaultsName) }
     let settings = BornoPreferences(defaults: defaults)
     check(settings.snapshot.layout == .borno && settings.snapshot.suggestions && settings.snapshot.emojiSuggestions,
           "unset defaults are Borno, words and emoji on")
+    defaults.set(Int(BornoLayout.national.rawValue), forKey: "borno.layout.v1")
+    check(BornoPreferences(defaults: defaults).snapshot.layout == .national, "old XKB saved choice is preserved")
+    defaults.set(Int(BornoLayout.nationalVowels.rawValue), forKey: "borno.layout.v1")
+    check(BornoPreferences(defaults: defaults).snapshot.layout == .nationalVowels, "new profile is a distinct choice")
     let before = settings.snapshot.generation
     settings.setLayout(.probhat)
     settings.setSuggestions(false)

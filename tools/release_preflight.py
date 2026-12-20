@@ -225,18 +225,35 @@ notarized. A downloaded copy can be blocked by macOS. If it is blocked, stop;
 do not disable Gatekeeper or remove quarantine. Nothing here automatically
 installs or enables an input source.
 
-- **Borno Guide.app:** open to browse original engine-backed key maps and
-  practice. It does not need to be copied into Input Methods.
-- **Borno.app:** the keyboard. For a future intentional local test, select
-  ABC, preserve the previous copy outside Input Methods, and put only the
-  keyboard bundle in ~/Library/Input Methods/. Add Borno in System Settings →
-  Keyboard → Text Input → Edit → + → Bengali. If macOS does not discover
-  the new input source, save your work and sign out/in before retrying.
-- **Rollback:** select ABC, move this keyboard out, and restore the backup.
-  The tool that made this image did not install or select either app.
-- **Licenses:** open Show Package Contents → Contents/Resources/Notices
-  in either app. Avro corresponding source is included. The keyboard also
-  contains the licensed offline Bengali dictionary and its notice.
+## Install
+
+1. If updating, switch to **ABC** or another input source first. Back up the
+   previous keyboard and Guide outside their install folders.
+2. In Finder, choose **Go → Go to Folder** and enter
+   `~/Library/Input Methods/`. Create this folder if needed, then copy only
+   **Borno.app** there. Open **Borno Guide.app** from the extracted ZIP to
+   browse layouts and practise, or copy it to `~/Applications/`. Do not put
+   the Guide in Input Methods.
+3. Open **System Settings → Keyboard → Text Input → Edit**, click **+**, then
+   add **Borno** under **Bengali**. Choose Borno from the macOS Input menu.
+   If it is not listed, save your work, sign out and back in, then retry.
+
+## Uninstall
+
+1. Switch to **ABC** or another input source and quit **Borno Guide**.
+2. Open **System Settings → Keyboard → Text Input → Edit**. Select **Borno**
+   and click **−** to remove it from Input Sources.
+3. In Finder, move only `~/Library/Input Methods/Borno.app` and, if you
+   copied it there, `~/Applications/Borno Guide.app` to Trash. Keep your
+   preferences, backups, and other input methods. If Borno still appears in
+   the menu, save your work and sign out and back in.
+
+**Roll back instead:** switch to ABC before restoring your previous app
+copies. Add Borno again if needed.
+
+**Licenses:** open Show Package Contents → Contents/Resources/Notices in
+either app. Avro corresponding source is included. The keyboard also contains
+the licensed offline Bengali dictionary and its notice.
 
 The preflight does not resolve the intermittent first key after switching.
 Test with a synthetic word in a blank document before replacing a stable copy.
@@ -252,19 +269,34 @@ have local ad-hoc signatures. A downloaded copy can be blocked by macOS.
 If it is blocked, stop. Do not disable Gatekeeper or strip quarantine.
 This test does not replace a signed public release.
 
-- For Apple Silicon on macOS 13 or later. The only declared install domain
-  is the current user's home directory (not a volume root or a system-wide install).
-- The keyboard belongs in ~/Library/Input Methods/Borno.app. The Guide
-  belongs in ~/Applications/Borno Guide.app. The installer does not run
-  scripts, enable a keyboard, edit preferences, or sign you out.
-- Before any update, switch away from Borno and save the previous apps
-  outside these folders. To roll back, switch away from Borno again, move
-  the beta apps out, and restore your previous copies.
-- Open the Guide through Finder's Go to Folder. Add Borno yourself under
-  System Settings → Keyboard → Text Input → Edit → + → Bengali. If it is
-  not listed, save your work and sign out and back in before retrying.
-- The sibling ZIP keeps the original manual-copy route; it is also a
-  local test and is not a way around macOS security warnings.
+INSTALL
+
+1. For Apple Silicon on macOS 13 or later. When updating, switch to ABC or
+   another input source first. Back up your current Borno apps outside their
+   install folders.
+2. Open the .pkg in this disk image if macOS permits it. The only declared
+   destination is the current user's home directory. The keyboard goes to
+   ~/Library/Input Methods/Borno.app and the Guide to
+   ~/Applications/Borno Guide.app. The installer does not run scripts,
+   enable a keyboard, change preferences, or sign you out.
+3. To open the Guide, use Finder → Go → Go to Folder and enter ~/Applications/.
+   Add Borno in System Settings → Keyboard → Text Input → Edit → + → Bengali.
+   Select Borno in the macOS Input menu. If not listed, save your work and
+   sign out and back in before retrying.
+
+UNINSTALL
+
+1. Switch to ABC or another input source and quit Borno Guide.
+2. Open System Settings → Keyboard → Text Input → Edit, select Borno, then
+   use − to remove Borno from Input Sources.
+3. In Finder, move only ~/Library/Input Methods/Borno.app and
+   ~/Applications/Borno Guide.app to Trash. Leave preferences, backups, and
+   other input methods intact. If Borno still appears in the menu, save your
+   work and sign out and back in.
+
+ROLL BACK INSTEAD: Switch to ABC, move the beta apps out, and restore your
+previous copies. Add Borno again if needed. The optional manual ZIP is not a
+way around macOS security warnings.
 
 Package structure, the two installer choices, and unpacked app bytes are
 verified. An actual fresh install, upgrade, and rollback were not run.

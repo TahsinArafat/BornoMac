@@ -58,6 +58,7 @@ Select **Borno** in the menu bar, reopen the input menu, then choose **Typing la
 | **National (Jatiya, XKB)** | Physical `fhQVh` → বাংলা |
 | **National (Jatiya, vowel shortcuts)** | Press **g**, then **h** → আ |
 | **Probhat (XKB)** | Physical `baLla` → বাংলা |
+| **UniJoy** | Physical `fhQVh` → বাংলা |
 | **Latin pass-through** | Plain typing and shortcuts are handled by macOS. |
 
 In the physical-key examples, an uppercase key means hold **Shift**. National and Probhat are specific XKB variants, not every layout sold or published under those names. See the [layout reference](LAYOUTS.md) for their exact mappings.
